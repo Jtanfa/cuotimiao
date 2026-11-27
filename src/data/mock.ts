@@ -272,7 +272,7 @@ export const STATS: Record<Subject, SubjectStat> = {
     total: 47,
     weekReviewed: 18,
     weekly: [4, 2, 5, 3, 6, 1, 2],
-    note: "本周复习 18 次，比上周多 4 次；导数专题仍是薄弱点，建议明天优先过一遍。",
+    note: "导数专题仍是薄弱点，建议明天优先过一遍；点过「我明白啦」的题会自动收进归档。",
   },
   语文: {
     todayNew: 1,

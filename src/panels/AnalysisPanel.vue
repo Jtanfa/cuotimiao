@@ -38,6 +38,11 @@ const filteredMistakes = computed(() =>
 
 const total = computed(() => filteredMistakes.value.length);
 
+/** 当前科目 / 章节里已归档（点过「我明白啦」）的数量，与归档页一致 */
+const mastered = computed(
+  () => filteredMistakes.value.filter((m) => m.understood).length,
+);
+
 const viewStats = computed<SubjectStat>(() => {
   if (chapterFilter.value === "全部") return props.stats;
 
@@ -193,9 +198,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </div>
       <div class="stat week">
-        <span class="stat-label">本周复习</span>
+        <span class="stat-label">已掌握</span>
         <div class="stat-value">
-          <b>{{ viewStats.weekReviewed }}</b><em>次</em>
+          <b>{{ mastered }}</b><em>道</em>
         </div>
       </div>
     </div>

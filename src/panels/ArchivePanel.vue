@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
-import { updateMistakeSummary } from "../data/store";
+import { chaptersOf, updateMistakeSummary } from "../data/store";
 import type { Mistake } from "../data/mock";
 import { formatMistakeDateTime } from "../data/time";
 
@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const subjectFilter = ref("全部");
+const chapterFilter = ref("全部");
 
 const archived = computed(() =>
   props.mistakes
@@ -36,17 +37,53 @@ const subjectOptions = computed(() => {
   return [...counts.entries()].map(([name, count]) => ({ name, count }));
 });
 
+/** 选中某个科目后，再按该科目的章节做二级筛选 */
+const chapterOptions = computed(() => {
+  if (subjectFilter.value === "全部") return [];
+
+  const counts = new Map<string, number>();
+  for (const m of archived.value) {
+    if (m.subject !== subjectFilter.value) continue;
+    counts.set(m.chapter, (counts.get(m.chapter) ?? 0) + 1);
+  }
+
+  const ordered = chaptersOf(subjectFilter.value).filter((name) =>
+    counts.has(name),
+  );
+  for (const name of counts.keys()) {
+    if (!ordered.includes(name)) ordered.push(name);
+  }
+
+  return ordered.map((name) => ({ name, count: counts.get(name) ?? 0 }));
+});
+
 const visible = computed(() =>
-  subjectFilter.value === "全部"
-    ? archived.value
-    : archived.value.filter((m) => m.subject === subjectFilter.value),
+  archived.value.filter(
+    (m) =>
+      (subjectFilter.value === "全部" || m.subject === subjectFilter.value) &&
+      (chapterFilter.value === "全部" || m.chapter === chapterFilter.value),
+  ),
 );
 
-const subtitle = computed(() =>
-  subjectFilter.value === "全部"
-    ? `共 ${archived.value.length} 道 · 点过「我明白啦」的题目都在这里`
-    : `${subjectFilter.value} · ${visible.value.length} 道已掌握`,
+const subjectArchiveCount = computed(
+  () =>
+    subjectOptions.value.find((s) => s.name === subjectFilter.value)?.count ??
+    0,
 );
+
+const subtitle = computed(() => {
+  if (subjectFilter.value === "全部") {
+    return `共 ${archived.value.length} 道 · 点过「我明白啦」的题目都在这里`;
+  }
+  if (chapterFilter.value === "全部") {
+    return `${subjectFilter.value} · ${visible.value.length} 道已掌握`;
+  }
+  return `${subjectFilter.value} / ${chapterFilter.value} · ${visible.value.length} 道已掌握`;
+});
+
+watch(subjectFilter, () => {
+  chapterFilter.value = "全部";
+});
 </script>
 
 <template>
@@ -86,10 +123,37 @@ const subtitle = computed(() =>
       </button>
     </div>
 
+    <div v-if="chapterOptions.length" class="chapter-bar">
+      <button
+        type="button"
+        class="chapter-chip"
+        :class="{ on: chapterFilter === '全部' }"
+        @click="chapterFilter = '全部'"
+      >
+        全部章节 <em>{{ subjectArchiveCount }}</em>
+      </button>
+      <button
+        v-for="c in chapterOptions"
+        :key="c.name"
+        type="button"
+        class="chapter-chip"
+        :class="{ on: chapterFilter === c.name }"
+        @click="chapterFilter = c.name"
+      >
+        {{ c.name }} <em>{{ c.count }}</em>
+      </button>
+    </div>
+
     <div v-if="visible.length === 0" class="empty">
       <div class="empty-emoji">🌱</div>
       <p class="empty-title">
-        {{ archived.length === 0 ? "还没有归档的错题" : "这个科目还没有归档" }}
+        {{
+          archived.length === 0
+            ? "还没有归档的错题"
+            : chapterFilter === "全部"
+              ? "这个科目还没有归档"
+              : `「${chapterFilter}」还没有归档`
+        }}
       </p>
       <p class="empty-sub">
         在错题本或随机复习里点「我明白啦」，题目就会自动归档到这里。
@@ -191,6 +255,55 @@ const subtitle = computed(() =>
 }
 
 .subject-chip.on em {
+  color: #199a58;
+}
+
+.chapter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.subject-bar + .chapter-bar {
+  margin-top: -4px;
+}
+
+.chapter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border: 1px solid rgba(43, 50, 66, 0.1);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 11px;
+  color: #5a6377;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.chapter-chip em {
+  font-style: normal;
+  font-size: 9.5px;
+  color: #a3aab9;
+}
+
+.chapter-chip:hover {
+  background: rgba(43, 50, 66, 0.04);
+}
+
+.chapter-chip.on {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.09);
+  color: #15803d;
+  font-weight: 600;
+}
+
+.chapter-chip.on em {
   color: #199a58;
 }
 

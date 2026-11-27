@@ -389,6 +389,7 @@ onBeforeUnmount(() => {
     :anchor="petRect"
     :subject="subject"
     :mistakes="mistakes"
+    @subject="changeSubject"
     @close="closePanel"
   />
 

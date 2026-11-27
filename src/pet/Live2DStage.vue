@@ -74,6 +74,11 @@ onMounted(async () => {
 
   try {
     const m = await Live2DModel.from(MODEL_URL, { autoInteract: false });
+    // 模型加载期间组件可能已被卸载 / HMR 替换，此时 Application 已销毁
+    if (app.value !== application) {
+      m.destroy();
+      return;
+    }
     m.anchor.set(0.5, 1);
     m.eventMode = "none";
     application.stage.addChild(m as never);
