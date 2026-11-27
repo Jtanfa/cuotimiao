@@ -50,6 +50,11 @@ const emit = defineEmits<{
       <MistakeAnswers :mistake="mistake" detail />
     </section>
 
+    <section v-if="mistake.analysis" class="block analysis-block">
+      <h4>题目解析</h4>
+      <p class="analysis-text">{{ mistake.analysis }}</p>
+    </section>
+
     <MistakeSummary
       :key="mistake.id"
       :items="mistake.summary"
@@ -146,6 +151,24 @@ const emit = defineEmits<{
   font-weight: 550;
   line-height: 1.75;
   color: #2b3242;
+  word-break: break-word;
+}
+
+.analysis-block {
+  background: rgba(245, 158, 11, 0.04);
+  border-color: rgba(245, 158, 11, 0.18);
+}
+
+.analysis-block h4 {
+  color: #b7791f;
+}
+
+.analysis-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: #4a5266;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 

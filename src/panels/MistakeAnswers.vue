@@ -7,7 +7,7 @@ const props = withDefaults(
   defineProps<{
     mistake: Pick<
       Mistake,
-      "type" | "options" | "myAnswer" | "correctAnswer"
+      "type" | "options" | "subQuestions" | "myAnswer" | "correctAnswer"
     >;
     /** 列表卡片里每个选项只显示一行，详情页完整展示 */
     compact?: boolean;
@@ -18,8 +18,15 @@ const props = withDefaults(
 );
 
 const options = computed(() => props.mistake.options ?? []);
+const subQuestions = computed(() => props.mistake.subQuestions ?? []);
+const isComposite = computed(
+  () => props.mistake.type === "composite" && subQuestions.value.length > 0,
+);
 const isChoice = computed(
-  () => props.mistake.type === "choice" && options.value.length >= 2,
+  () =>
+    !isComposite.value &&
+    props.mistake.type === "choice" &&
+    options.value.length >= 2,
 );
 const myKeys = computed(() =>
   optionKeys(props.mistake.myAnswer, options.value),
@@ -47,7 +54,28 @@ const isBothSingle = (index: number) =>
 </script>
 
 <template>
-  <div v-if="isChoice" class="options" :class="{ compact, multi }">
+  <div v-if="isComposite" class="composite" :class="{ compact, detail }">
+    <div
+      v-for="(sub, index) in subQuestions"
+      :key="index"
+      class="sub-item"
+    >
+      <div class="sub-head">题目{{ index + 1 }}</div>
+      <p class="sub-stem">{{ sub.stem }}</p>
+      <div class="sub-answers">
+        <div class="answer wrong">
+          <span class="answer-label">我的答案</span>
+          <span class="answer-text">{{ sub.myAnswer }}</span>
+        </div>
+        <div class="answer right">
+          <span class="answer-label">正确答案</span>
+          <span class="answer-text">{{ sub.correctAnswer }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div v-else-if="isChoice" class="options" :class="{ compact, multi }">
     <div v-if="multi && !compact" class="legend">
       <span class="legend-item"><i class="dot overlap-dot" />选择正确</span>
       <span class="legend-item"><i class="dot mine-dot" />选错</span>
@@ -88,6 +116,79 @@ const isBothSingle = (index: number) =>
 </template>
 
 <style scoped>
+.composite {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sub-item {
+  padding: 8px 9px;
+  border: 1px solid rgba(245, 158, 11, 0.18);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.035);
+}
+
+.sub-head {
+  margin-bottom: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #b7791f;
+}
+
+.sub-stem {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #2b3242;
+  word-break: break-word;
+}
+
+.sub-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.sub-answers .answer {
+  padding: 6px 8px;
+}
+
+.composite.compact .sub-stem {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.composite.compact .sub-answers .answer-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+}
+
+.composite.detail .sub-item {
+  padding: 10px 11px;
+}
+
+.composite.detail .sub-stem {
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.composite.detail .sub-answers .answer {
+  padding: 7px 10px;
+}
+
+.composite.detail .sub-answers .answer-text {
+  display: block;
+  overflow: visible;
+}
+
 .options {
   display: flex;
   flex-direction: column;

@@ -28,9 +28,7 @@ def test_subjects(api):
 
 def test_create_subject_and_chapter(api):
     subject = data_of(api.post("/api/v1/subjects", json={"name": "地理", "icon": "🌏"}))
-    chapter = data_of(
-        api.post(f"/api/v1/subjects/{subject['id']}/chapters", json={"name": "气候"})
-    )
+    chapter = data_of(api.post(f"/api/v1/subjects/{subject['id']}/chapters", json={"name": "气候"}))
     assert chapter["subjectId"] == subject["id"]
 
     duplicate = api.post("/api/v1/subjects", json={"name": "地理"})
@@ -97,6 +95,48 @@ def test_create_choice_mistake(api):
     assert detail["id"] == created["id"]
 
 
+def test_create_composite_mistake(api):
+    math = _math_subject(api)
+    chapter = math["chapters"][0]
+    response = api.post(
+        "/api/v1/mistakes",
+        json={
+            "subjectId": math["id"],
+            "chapterId": chapter["id"],
+            "topic": "综合题测试",
+            "stem": "甲公司 2024 年发生如下业务……",
+            "type": "composite",
+            "options": [],
+            "subQuestions": [
+                {
+                    "stem": "（1）判断该合同属于哪类履约义务。",
+                    "myAnswer": "时段内",
+                    "correctAnswer": "某一时段内履行的履约义务",
+                },
+                {
+                    "stem": "（2）编制相关会计分录。",
+                    "myAnswer": "借：合同结算",
+                    "correctAnswer": "借：合同结算；贷：主营业务收入",
+                },
+            ],
+            "myAnswer": "",
+            "correctAnswer": "",
+            "analysis": "按收入准则判断履约义务。",
+        },
+    )
+    assert response.status_code == 201, response.text
+    created = data_of(response)
+    assert created["type"] == "composite"
+    assert created["myAnswer"] == ""
+    assert created["correctAnswer"] == ""
+    assert len(created["subQuestions"]) == 2
+    assert created["subQuestions"][1]["myAnswer"] == "借：合同结算"
+    assert created["analysis"] == "按收入准则判断履约义务。"
+
+    detail = data_of(api.get(f"/api/v1/mistakes/{created['id']}"))
+    assert detail["subQuestions"][0]["correctAnswer"] == "某一时段内履行的履约义务"
+
+
 def test_summary_replace(api):
     math = _math_subject(api)
     chapter = math["chapters"][0]
@@ -142,9 +182,7 @@ def test_summary_replace(api):
     assert second["summary"][0]["createdAt"] == first_created_at
     assert second["summary"][0]["text"] == "第一条改"
 
-    cleared = data_of(
-        api.put(f"/api/v1/mistakes/{created['id']}/summaries", json={"items": []})
-    )
+    cleared = data_of(api.put(f"/api/v1/mistakes/{created['id']}/summaries", json={"items": []}))
     assert cleared["summary"] == []
 
 

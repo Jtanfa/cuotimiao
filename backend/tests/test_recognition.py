@@ -117,3 +117,37 @@ def test_choice_text_answer_is_parsed():
     assert result.type == "choice"
     assert result.myAnswer == "B"
     assert result.correctAnswer == "C"
+
+
+def test_composite_recognition_splits_sub_questions():
+    raw = RawRecognition.model_validate(
+        {
+            "questionType": "composite",
+            "topic": "合并报表",
+            "stem": "甲公司为多元化经营集团公司，2024 年各子公司发生如下业务……",
+            "subQuestions": [
+                {
+                    "stem": "（1）分析 A 公司与乙公司签订的合同属于某一时段内履行的履约义务还是某一时点履行的履约义务。",
+                    "myAnswer": {"text": "属于某一时段内履行的履约义务。"},
+                    "correctAnswer": {"text": "属于在某一时段内履行的履约义务。"},
+                },
+                {
+                    "stem": "（2）编制 A 公司 2024 年相关的会计分录。",
+                    "myAnswer": {"text": "借：合同结算……"},
+                    "correctAnswer": {"text": "借：合同结算 370；贷：主营业务收入 370。"},
+                },
+            ],
+            "analysis": "本题考查收入准则中履约义务的判断和合同结算的会计处理。",
+            "answerSource": "both",
+            "confidence": 0.92,
+        }
+    )
+    result = normalize_recognition(raw, "合并报表")
+    assert result.type == "composite"
+    assert result.myAnswer == ""
+    assert result.correctAnswer == ""
+    assert len(result.subQuestions) == 2
+    assert result.subQuestions[0].stem.startswith("（1）")
+    assert result.subQuestions[1].correctAnswer.startswith("借：合同结算")
+    assert result.analysis.startswith("本题考查")
+    assert result.answerMode == "unknown"

@@ -5,6 +5,7 @@ import type {
   RecognitionResult,
   SubjectInfo,
   SubjectStat,
+  SubQuestion,
   SummaryItem,
 } from "../data/types";
 
@@ -34,10 +35,12 @@ interface MistakeDto {
   chapter: string;
   topic: string;
   stem: string;
-  type: "short" | "choice";
+  type: "short" | "choice" | "composite";
   options: string[];
+  subQuestions: SubQuestion[];
   myAnswer: string;
   correctAnswer: string;
+  analysis: string;
   summary: SummaryDto[];
   understood: boolean;
   understoodAt: string | null;
@@ -72,10 +75,12 @@ interface RecognitionDto {
   result: {
     topic: string;
     stem: string;
-    type: "short" | "choice";
+    type: "short" | "choice" | "composite";
     options: string[];
+    subQuestions: SubQuestion[];
     myAnswer: string;
     correctAnswer: string;
+    analysis: string;
     warnings: string[];
     detectedAnswer: string;
     answerSource: "student" | "correct" | "both" | "unknown";
@@ -102,10 +107,12 @@ export interface NewMistakePayload {
   chapterId: number;
   topic: string;
   stem: string;
-  type: "short" | "choice";
+  type: "short" | "choice" | "composite";
   options: string[];
+  subQuestions?: SubQuestion[];
   myAnswer: string;
   correctAnswer: string;
+  analysis?: string;
 }
 
 function toMistake(dto: MistakeDto): Mistake {
@@ -119,8 +126,10 @@ function toMistake(dto: MistakeDto): Mistake {
     stem: dto.stem,
     type: dto.type,
     options: dto.options ?? [],
+    subQuestions: dto.subQuestions ?? [],
     myAnswer: dto.myAnswer,
     correctAnswer: dto.correctAnswer,
+    analysis: dto.analysis ?? "",
     summary: (dto.summary ?? []).map((item) => ({
       id: item.id,
       text: item.text,
@@ -244,8 +253,10 @@ export const api = {
       stem: result.stem,
       type: result.type,
       options: result.options ?? [],
+      subQuestions: result.subQuestions ?? [],
       myAnswer: result.myAnswer,
       correctAnswer: result.correctAnswer,
+      analysis: result.analysis ?? "",
       warnings: result.warnings ?? [],
       detectedAnswer: result.detectedAnswer,
       answerSource: result.answerSource,

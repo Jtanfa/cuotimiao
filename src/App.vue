@@ -467,8 +467,10 @@ function onManualRecord(target: TargetSelection) {
       stem: "",
       type: "short",
       options: [],
+      subQuestions: [],
       myAnswer: "",
       correctAnswer: "",
+      analysis: "",
       warnings: [],
     },
   };
@@ -491,8 +493,10 @@ async function onReviewConfirm(values: RecognitionResult) {
       stem: values.stem,
       type: values.type,
       options: values.options,
+      subQuestions: values.subQuestions ?? [],
       myAnswer: values.myAnswer,
       correctAnswer: values.correctAnswer,
+      analysis: values.analysis ?? "",
     });
   } catch (error) {
     setMood("confused", 2200);

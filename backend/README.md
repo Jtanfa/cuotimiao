@@ -145,6 +145,36 @@ POST   /api/v1/mistakes/{id}/master
 POST   /api/v1/mistakes/{id}/reviews
 ```
 
+题目类型 `type`：
+
+| 值 | 说明 |
+|---|---|
+| `short` | 简答题，答案在 `myAnswer` / `correctAnswer` |
+| `choice` | 选择题，`options` 存选项，答案存选项字母 |
+| `composite` | 综合题，一个材料对应多个子问题，子问题在 `subQuestions` |
+
+综合题示例：
+
+```json
+{
+  "type": "composite",
+  "stem": "甲公司 2024 年发生如下业务……",
+  "options": [],
+  "subQuestions": [
+    {
+      "stem": "（1）判断该合同属于哪类履约义务。",
+      "myAnswer": "某一时段内",
+      "correctAnswer": "某一时段内履行的履约义务"
+    }
+  ],
+  "myAnswer": "",
+  "correctAnswer": "",
+  "analysis": "本题考查收入准则中履约义务的判断。"
+}
+```
+
+`analysis` 是题目解析，所有题型都可以为空字符串。
+
 列表参数：
 
 | 参数 | 说明 |
@@ -230,6 +260,8 @@ DEEPSEEK_THINKING=false
 - 只有正确答案：只填正确答案，我的答案留空并提示。
 - 只识别到一处答案但无法判断来源：两个答案都留空，检测到的答案放 `detectedAnswer`，`answerSource=unknown`，并返回 warning。
 - 多选返回 `AC` / `ABD` 这样的字母串。
+- 一个材料下面有多个小问（如（1）（2）（3）、要求1/要求2、①② 或“要求”页签）时，识别为 `composite`：`stem` 放共用材料，`subQuestions` 按顺序存每道小问的题干、我的答案和正确答案。
+- 图片里有“题目解析 / 答案解析 / 解析 / 考点”时，写进 `analysis`；没有就留空，不生成解析。
 - 识别结果不会直接入库，必须经过确认页 `POST /api/v1/mistakes`。
 
 ## 识别任务表

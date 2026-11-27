@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import type { RecognitionResult } from "../data/types";
+import type { RecognitionResult, SubQuestion } from "../data/types";
 import { optionKeys, optionLetter, toggleOptionKey, type QuestionType } from "../data/question";
 
 const props = withDefaults(
@@ -26,17 +26,26 @@ const form = reactive<RecognitionResult>({
   stem: "",
   type: "short",
   options: [],
+  subQuestions: [],
   myAnswer: "",
   correctAnswer: "",
+  analysis: "",
 });
 
 const card = ref<HTMLElement>();
+/** 综合题当前查看的子问题序号 */
+const activeSub = ref(0);
 
 const warnings = computed(() => props.sample?.warnings ?? []);
 const detectedAnswer = computed(() => props.sample?.detectedAnswer ?? "");
 
 const isChoice = computed(() => form.type === "choice");
+const isComposite = computed(() => form.type === "composite");
 const manual = computed(() => props.mode === "manual");
+const subQuestions = computed(() => form.subQuestions ?? []);
+const currentSub = computed<SubQuestion | undefined>(
+  () => subQuestions.value[activeSub.value],
+);
 const validOptions = computed(
   () =>
     form.options.length >= 2 &&
@@ -44,13 +53,28 @@ const validOptions = computed(
 );
 
 const canConfirm = computed(() => {
+  if (!form.stem.trim()) return false;
+  if (isComposite.value) {
+    return (
+      subQuestions.value.length > 0 &&
+      subQuestions.value.every(
+        (item) =>
+          item.stem.trim().length > 0 &&
+          item.myAnswer.trim().length > 0 &&
+          item.correctAnswer.trim().length > 0,
+      )
+    );
+  }
   const base =
-    form.stem.trim().length > 0 &&
     form.myAnswer.trim().length > 0 &&
     form.correctAnswer.trim().length > 0;
   if (!isChoice.value) return base;
   return base && validOptions.value;
 });
+
+function emptySubQuestion(): SubQuestion {
+  return { stem: "", myAnswer: "", correctAnswer: "" };
+}
 
 function fill() {
   const sample = props.sample;
@@ -59,8 +83,13 @@ function fill() {
   form.stem = sample.stem;
   form.type = sample.type;
   form.options = [...sample.options];
+  form.subQuestions = (sample.subQuestions ?? []).map((item) => ({
+    ...item,
+  }));
   form.myAnswer = sample.myAnswer;
   form.correctAnswer = sample.correctAnswer;
+  form.analysis = sample.analysis ?? "";
+  activeSub.value = 0;
 
   if (sample.type === "choice") {
     // 选项答案统一归一成字母，多选保留多个字母，方便在确认页直接点选
@@ -70,6 +99,20 @@ function fill() {
       sample.options,
     ).join("");
   }
+}
+
+/** 综合题：点 + 增加一个子问题，并切到新题目 */
+function addSubQuestion() {
+  if (!form.subQuestions) form.subQuestions = [];
+  form.subQuestions.push(emptySubQuestion());
+  activeSub.value = form.subQuestions.length - 1;
+}
+
+function removeSubQuestion(index: number) {
+  const list = form.subQuestions;
+  if (!list || list.length <= 1) return;
+  list.splice(index, 1);
+  activeSub.value = Math.min(index, list.length - 1);
 }
 
 function pickAnswer(kind: "mine" | "correct", index: number) {
@@ -90,7 +133,7 @@ const correctKeys = computed(() =>
   optionKeys(form.correctAnswer, form.options),
 );
 
-/** 手动录入时可在简答题 / 选择题之间切换 */
+/** 手动录入时可在简答题 / 选择题 / 综合题之间切换 */
 function switchType(next: QuestionType) {
   if (form.type === next) return;
   form.type = next;
@@ -98,8 +141,18 @@ function switchType(next: QuestionType) {
     if (form.options.length < 2) form.options = ["", "", "", ""];
     form.myAnswer = "";
     form.correctAnswer = "";
+    form.subQuestions = [];
+  } else if (next === "composite") {
+    form.options = [];
+    form.myAnswer = "";
+    form.correctAnswer = "";
+    if (!form.subQuestions?.length) {
+      form.subQuestions = [emptySubQuestion()];
+    }
+    activeSub.value = 0;
   } else {
     form.options = [];
+    form.subQuestions = [];
   }
 }
 
@@ -108,13 +161,22 @@ function confirm() {
   const options = isChoice.value
     ? form.options.map((option) => option.trim())
     : [];
+  const subQuestions = isComposite.value
+    ? (form.subQuestions ?? []).map((item) => ({
+        stem: item.stem.trim(),
+        myAnswer: item.myAnswer.trim(),
+        correctAnswer: item.correctAnswer.trim(),
+      }))
+    : [];
   emit("confirm", {
     topic: form.topic.trim() || props.chapter,
     stem: form.stem.trim(),
-    type: isChoice.value ? "choice" : "short",
+    type: form.type,
     options,
-    myAnswer: form.myAnswer.trim(),
-    correctAnswer: form.correctAnswer.trim(),
+    subQuestions,
+    myAnswer: isComposite.value ? "" : form.myAnswer.trim(),
+    correctAnswer: isComposite.value ? "" : form.correctAnswer.trim(),
+    analysis: form.analysis.trim(),
   });
 }
 
@@ -170,7 +232,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <div class="sub">
               {{
                 manual
-                  ? "填写题干、答案和知识点，确定后加入错题本"
+                  ? "填写题干、答案、解析和知识点，确定后加入错题本"
                   : "检查识别出的题干和答案，修改后再加入错题本"
               }}
             </div>
@@ -189,17 +251,22 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
               <div class="tags">
                 <span class="subject-tag">{{ subject }}</span>
                 <span class="chapter-tag">{{ chapter }}</span>
-                <span class="type-tag" :class="{ choice: isChoice }">
-                  {{ isChoice ? "选择题" : "简答题" }}
+                <span
+                  class="type-tag"
+                  :class="{ choice: isChoice, composite: isComposite }"
+                >
+                  {{ isChoice ? "选择题" : isComposite ? "综合题" : "简答题" }}
                 </span>
               </div>
               <p class="meta-note">
                 {{
                   manual
                     ? "手动录入不会经过识别，填好内容点「确定」就会加入错题本。"
-                    : isChoice
-                      ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案；多选题可以点多个字母。"
-                      : "识别结果可以直接修改；点「确定」后才会写入错题本。"
+                    : isComposite
+                      ? "已按一个小问一个子问题拆分；核对每道小题的题干和答案，也可以点 + 继续添加。"
+                      : isChoice
+                        ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案；多选题可以点多个字母。"
+                        : "识别结果可以直接修改；点「确定」后才会写入错题本。"
                 }}
               </p>
 
@@ -207,7 +274,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 <button
                   type="button"
                   class="type-option"
-                  :class="{ on: !isChoice }"
+                  :class="{ on: form.type === 'short' }"
                   @click="switchType('short')"
                 >
                   简答题
@@ -219,6 +286,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                   @click="switchType('choice')"
                 >
                   选择题
+                </button>
+                <button
+                  type="button"
+                  class="type-option"
+                  :class="{ on: isComposite }"
+                  @click="switchType('composite')"
+                >
+                  综合题
                 </button>
               </div>
             </div>
@@ -240,10 +315,81 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <span class="label">题干</span>
             <textarea
               v-model="form.stem"
-              :rows="isChoice ? 3 : 4"
-              :placeholder="manual ? '手动输入题目内容' : '识别到的题目内容'"
+              :rows="isComposite ? 5 : isChoice ? 3 : 4"
+              :placeholder="
+                isComposite
+                  ? manual
+                    ? '输入综合题共用的背景 / 材料'
+                    : '识别到的综合题背景 / 材料'
+                  : manual
+                    ? '手动输入题目内容'
+                    : '识别到的题目内容'
+              "
             />
           </label>
+
+          <div v-if="isComposite" class="sub-editor">
+            <div class="sub-tabs">
+              <button
+                v-for="(_, i) in subQuestions"
+                :key="i"
+                type="button"
+                class="sub-tab"
+                :class="{ on: activeSub === i }"
+                @click="activeSub = i"
+              >
+                题目{{ i + 1 }}
+              </button>
+              <button
+                type="button"
+                class="sub-add"
+                title="添加子问题"
+                @click="addSubQuestion"
+              >
+                ＋
+              </button>
+              <button
+                v-if="subQuestions.length > 1"
+                type="button"
+                class="sub-remove"
+                title="删除当前子问题"
+                @click="removeSubQuestion(activeSub)"
+              >
+                删除
+              </button>
+            </div>
+
+            <template v-if="currentSub">
+              <label class="field">
+                <span class="label">问题</span>
+                <textarea
+                  v-model="currentSub.stem"
+                  rows="3"
+                  placeholder="填写子问题题干，如：根据资料（1），分析……"
+                />
+              </label>
+
+              <label class="field">
+                <span class="label wrong-label">我的答案</span>
+                <textarea
+                  v-model="currentSub.myAnswer"
+                  class="wrong-input"
+                  rows="3"
+                  :placeholder="manual ? '填写你的答案' : '识别到的我的答案'"
+                />
+              </label>
+
+              <label class="field">
+                <span class="label right-label">正确答案</span>
+                <textarea
+                  v-model="currentSub.correctAnswer"
+                  class="right-input"
+                  rows="3"
+                  :placeholder="manual ? '填写正确答案' : '识别到的正确答案'"
+                />
+              </label>
+            </template>
+          </div>
 
           <template v-if="isChoice">
             <div class="field">
@@ -303,7 +449,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             </p>
           </template>
 
-          <template v-else>
+          <template v-else-if="!isComposite">
             <label class="field">
               <span class="label wrong-label">我的答案</span>
               <textarea
@@ -324,6 +470,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
               />
             </label>
           </template>
+
+          <label class="field">
+            <span class="label">题目解析</span>
+            <textarea
+              v-model="form.analysis"
+              rows="3"
+              :placeholder="manual ? '填写题目解析（可选）' : '识别到的题目解析（可选）'"
+            />
+          </label>
 
           <label class="field">
             <span class="label">知识点</span>
@@ -536,6 +691,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   background: rgba(74, 108, 247, 0.11);
 }
 
+.type-tag.composite {
+  color: #b7791f;
+  background: rgba(245, 158, 11, 0.14);
+}
+
 .meta-note {
   margin: 7px 0 0;
   font-size: 10.5px;
@@ -603,6 +763,90 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 .field + .field {
   margin-top: 12px;
+}
+
+/* 综合题：子问题页签 + 每个小问的题干 / 答案 */
+.sub-editor {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.04);
+}
+
+.sub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.sub-tab {
+  padding: 4px 11px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(43, 50, 66, 0.05);
+  font: inherit;
+  font-size: 10.5px;
+  color: #6b7387;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.sub-tab:hover {
+  color: #2b3242;
+}
+
+.sub-tab.on {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: #fff;
+  color: #b7791f;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(23, 32, 52, 0.08);
+}
+
+.sub-add {
+  width: 26px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed rgba(245, 158, 11, 0.45);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  color: #b7791f;
+  cursor: pointer;
+}
+
+.sub-add:hover {
+  background: #fff;
+}
+
+.sub-remove {
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 10px;
+  color: #a3aab9;
+  cursor: pointer;
+}
+
+.sub-remove:hover {
+  color: #d95454;
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.sub-editor .field + .field,
+.sub-editor + .field {
+  margin-top: 10px;
 }
 
 .label {

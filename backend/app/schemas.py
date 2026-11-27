@@ -83,6 +83,25 @@ class SummaryOut(BaseModel):
     updatedAt: str
 
 
+class SubQuestionOut(BaseModel):
+    stem: str
+    myAnswer: str
+    correctAnswer: str
+
+
+class SubQuestionIn(BaseModel):
+    stem: str = ""
+    myAnswer: str = ""
+    correctAnswer: str = ""
+
+    @model_validator(mode="after")
+    def trim(self):
+        self.stem = (self.stem or "").strip()
+        self.myAnswer = (self.myAnswer or "").strip()
+        self.correctAnswer = (self.correctAnswer or "").strip()
+        return self
+
+
 class MistakeOut(BaseModel):
     id: int
     subjectId: int
@@ -91,10 +110,12 @@ class MistakeOut(BaseModel):
     chapter: str
     topic: str
     stem: str
-    type: Literal["short", "choice"]
+    type: Literal["short", "choice", "composite"]
     options: list[str]
+    subQuestions: list[SubQuestionOut]
     myAnswer: str
     correctAnswer: str
+    analysis: str
     summary: list[SummaryOut]
     understood: bool
     understoodAt: str | None
@@ -108,20 +129,42 @@ class MistakeCreate(BaseModel):
     chapterId: int
     topic: str = ""
     stem: str = Field(min_length=1)
-    type: Literal["short", "choice"] = "short"
+    type: Literal["short", "choice", "composite"] = "short"
     options: list[str] = Field(default_factory=list)
-    myAnswer: str = Field(min_length=1)
-    correctAnswer: str = Field(min_length=1)
+    subQuestions: list[SubQuestionIn] = Field(default_factory=list)
+    myAnswer: str = ""
+    correctAnswer: str = ""
+    analysis: str = ""
 
     @model_validator(mode="after")
     def normalize(self):
         self.stem = self.stem.strip()
         self.topic = self.topic.strip()
-        self.myAnswer = self.myAnswer.strip()
-        self.correctAnswer = self.correctAnswer.strip()
+        self.myAnswer = (self.myAnswer or "").strip()
+        self.correctAnswer = (self.correctAnswer or "").strip()
+        self.analysis = (self.analysis or "").strip()
         self.options = [item.strip() for item in self.options if item and item.strip()]
+        self.subQuestions = [
+            item for item in self.subQuestions if item.stem or item.myAnswer or item.correctAnswer
+        ]
         if not self.stem:
             raise ValueError("题干不能为空")
+        if self.type == "composite":
+            self.options = []
+            if not self.subQuestions:
+                raise ValueError("综合题至少需要 1 个子问题")
+            for index, item in enumerate(self.subQuestions, start=1):
+                if not item.stem:
+                    raise ValueError(f"题目 {index} 不能没有子问题题干")
+                if not item.myAnswer:
+                    raise ValueError(f"题目 {index} 不能没有我的答案")
+                if not item.correctAnswer:
+                    raise ValueError(f"题目 {index} 不能没有正确答案")
+            self.myAnswer = ""
+            self.correctAnswer = ""
+            return self
+
+        self.subQuestions = []
         if not self.myAnswer:
             raise ValueError("我的答案不能为空")
         if not self.correctAnswer:
@@ -138,10 +181,12 @@ class MistakeUpdate(BaseModel):
     chapterId: int | None = None
     topic: str | None = None
     stem: str | None = None
-    type: Literal["short", "choice"] | None = None
+    type: Literal["short", "choice", "composite"] | None = None
     options: list[str] | None = None
+    subQuestions: list[SubQuestionIn] | None = None
     myAnswer: str | None = None
     correctAnswer: str | None = None
+    analysis: str | None = None
 
 
 class SummaryIn(BaseModel):
@@ -184,10 +229,12 @@ class StatsOut(BaseModel):
 class RecognitionResultOut(BaseModel):
     topic: str
     stem: str
-    type: Literal["short", "choice"]
+    type: Literal["short", "choice", "composite"]
     options: list[str]
+    subQuestions: list[SubQuestionOut]
     myAnswer: str
     correctAnswer: str
+    analysis: str
     myAnswerKeys: list[str]
     correctAnswerKeys: list[str]
     detectedAnswer: str

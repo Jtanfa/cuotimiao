@@ -23,12 +23,12 @@ from app.core.errors import BusinessError
 from app.core.time import now_utc
 from app.models import RecognitionJob, RecognitionSample
 from app.question import clean_option_text, detect_question, normalize_keys, option_keys
-from app.schemas import RecognitionData, RecognitionResultOut
+from app.schemas import RecognitionData, RecognitionResultOut, SubQuestionOut
 from app.services import subjects as subject_service
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -53,8 +53,10 @@ RECOGNITION_SCHEMA: dict[str, Any] = {
         "topic",
         "stem",
         "options",
+        "subQuestions",
         "myAnswer",
         "correctAnswer",
+        "analysis",
         "detectedAnswer",
         "answerSource",
         "confidence",
@@ -64,7 +66,7 @@ RECOGNITION_SCHEMA: dict[str, Any] = {
         "rawText",
     ],
     "properties": {
-        "questionType": {"type": "string", "enum": ["choice", "short"]},
+        "questionType": {"type": "string", "enum": ["choice", "short", "composite"]},
         "answerMode": {
             "type": "string",
             "enum": ["single", "multiple", "unknown"],
@@ -76,8 +78,23 @@ RECOGNITION_SCHEMA: dict[str, Any] = {
             "items": {"type": "string"},
             "maxItems": 8,
         },
+        "subQuestions": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["stem", "myAnswer", "correctAnswer"],
+                "properties": {
+                    "stem": {"type": "string"},
+                    "myAnswer": ANSWER_SCHEMA,
+                    "correctAnswer": ANSWER_SCHEMA,
+                },
+            },
+        },
         "myAnswer": ANSWER_SCHEMA,
         "correctAnswer": ANSWER_SCHEMA,
+        "analysis": {"type": "string"},
         "detectedAnswer": ANSWER_SCHEMA,
         "answerSource": {
             "type": "string",
@@ -110,25 +127,33 @@ def build_user_prompt(subject_name: str, chapter_name: str, raw_text: str) -> st
     ocr_part = ""
     if raw_text.strip():
         ocr_part = (
-            "\n\nDeepSeek OCR 预提取文本（可能有错，优先以图片为准）：\n"
-            f"{raw_text.strip()[:12000]}"
+            f"\n\nDeepSeek OCR 预提取文本（可能有错，优先以图片为准）：\n{raw_text.strip()[:12000]}"
         )
     return (
         "请识别图片中的错题，并严格按下面的 JSON schema 返回：\n"
         f"{RECOGNITION_SCHEMA_TEXT}\n\n"
         f"当前科目：{subject_name}；当前章节：{chapter_name}。\n"
         "规则：\n"
-        "1. 必须先完整识别题干和选项。选择题 options 按 A/B/C/D 顺序，去掉“A.”这类前缀。\n"
-        "2. 学生作答放 myAnswer；老师红笔批改、对勾、叉号、“正确答案/参考答案”标记放 correctAnswer。\n"
-        "3. 多选题返回全部选项字母，排序去重，例如 [\"A\",\"C\"]。\n"
-        "4. 如果两个答案都能判断，answerSource=both；只有学生作答=student；只有正确答案=correct。\n"
-        "5. 如果只检测到一处答案，但无法判断是学生作答还是正确答案：\n"
+        "1. 先判断题型：有 A/B/C/D 等选项的题 → questionType=choice；"
+        "只有一个问题且没有选项 → questionType=short；"
+        "一个大背景/材料下面有多个小问（如（1）（2）（3）、要求1/要求2、①②…），"
+        "或页面上有多个“要求”页签 → questionType=composite。\n"
+        "2. 综合题：stem 填所有小问共用的背景/材料；subQuestions 按顺序逐个填写每个小问的"
+        "题干 stem、学生作答 myAnswer、正确答案 correctAnswer。"
+        "不要把多个小问合并成一个大答案，也不要把背景重复塞进每个小问。\n"
+        "3. 如果图片里有“题目解析 / 答案解析 / 解析 / 考点”等内容，原样放进 analysis；"
+        "没有就留空，不要自己编解析。\n"
+        "4. 选择题 options 按 A/B/C/D 顺序，去掉“A.”这类前缀。"
+        "学生作答放 myAnswer；老师红笔批改、对勾、叉号、“正确答案/参考答案”标记放 correctAnswer。\n"
+        '5. 多选题返回全部选项字母，排序去重，例如 ["A","C"]。\n'
+        "6. 如果两个答案都能判断，answerSource=both；只有学生作答=student；只有正确答案=correct。\n"
+        "7. 如果只检测到一处答案，但无法判断是学生作答还是正确答案：\n"
         "   myAnswer 和 correctAnswer 都留空，把检测到的答案放 detectedAnswer，answerSource=unknown。\n"
-        "   这种情况下仍然要完整填写 stem 和 options。\n"
-        "6. 如果图片只有题目、没有答案，myAnswer/correctAnswer 留空，answerSource=unknown。\n"
-        "7. 看不清就留空，不要猜。\n"
-        "8. 如果题干和选项都识别不到，才把 stem 留空；否则尽量还原题目。\n"
-        "9. 不要把正确答案复制成我的答案。"
+        "   综合题请按每个小问分别判断。这种情况下仍然要完整填写 stem 和 options。\n"
+        "8. 如果图片只有题目、没有答案，myAnswer/correctAnswer 留空，answerSource=unknown。\n"
+        "9. 看不清就留空，不要猜。\n"
+        "10. 如果题干和选项都识别不到，才把 stem 留空；否则尽量还原题目。\n"
+        "11. 不要把正确答案复制成我的答案。\n"
         f"{ocr_part}"
     )
 
@@ -160,6 +185,25 @@ class RawAnswer(BaseModel):
         return {}
 
 
+class RawSubQuestion(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    stem: str = ""
+    myAnswer: RawAnswer = Field(default_factory=RawAnswer)
+    correctAnswer: RawAnswer = Field(default_factory=RawAnswer)
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce(cls, value):
+        if isinstance(value, str):
+            return {"stem": value}
+        if not isinstance(value, dict):
+            return {}
+        data = dict(value)
+        data["stem"] = str(data.get("stem") or data.get("question") or data.get("title") or "")
+        return data
+
+
 class RawRecognition(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -168,8 +212,10 @@ class RawRecognition(BaseModel):
     topic: str = ""
     stem: str = ""
     options: list[str] = Field(default_factory=list)
+    subQuestions: list[RawSubQuestion] = Field(default_factory=list)
     myAnswer: RawAnswer = Field(default_factory=RawAnswer)
     correctAnswer: RawAnswer = Field(default_factory=RawAnswer)
+    analysis: str = ""
     detectedAnswer: RawAnswer = Field(default_factory=RawAnswer)
     answerSource: str = "unknown"
     confidence: float = 0.0
@@ -185,11 +231,12 @@ class RawRecognition(BaseModel):
             return value
         data = dict(value)
         qtype = str(data.get("questionType") or data.get("type") or "short").lower()
-        data["questionType"] = (
-            "choice"
-            if any(token in qtype for token in ("choice", "选择", "单选", "多选"))
-            else "short"
-        )
+        if any(token in qtype for token in ("composite", "综合", "多问", "材料")):
+            data["questionType"] = "composite"
+        elif any(token in qtype for token in ("choice", "选择", "单选", "多选")):
+            data["questionType"] = "choice"
+        else:
+            data["questionType"] = "short"
 
         mode = str(data.get("answerMode") or "unknown").lower()
         if any(token in mode for token in ("multiple", "多选", "多")):
@@ -212,12 +259,20 @@ class RawRecognition(BaseModel):
         options = data.get("options")
         if isinstance(options, str):
             data["options"] = [
-                line.strip()
-                for line in re.split(r"[\n;；]+", options)
-                if line.strip()
+                line.strip() for line in re.split(r"[\n;；]+", options) if line.strip()
             ]
         elif not isinstance(options, list):
             data["options"] = []
+
+        sub_questions = data.get("subQuestions") or data.get("sub_questions")
+        if isinstance(sub_questions, dict):
+            sub_questions = list(sub_questions.values())
+        elif not isinstance(sub_questions, list):
+            sub_questions = []
+        data["subQuestions"] = sub_questions
+
+        analysis = data.get("analysis") or data.get("explanation") or ""
+        data["analysis"] = str(analysis)
 
         warnings = data.get("warnings")
         if isinstance(warnings, str):
@@ -294,8 +349,10 @@ class MockRecognizer:
                 "topic": chapter_name,
                 "stem": "（模拟识别）已知条件：……，求：……。",
                 "options": [],
+                "subQuestions": [],
                 "myAnswer": {"text": "（模拟识别）我的答案"},
                 "correctAnswer": {"text": "（模拟识别）正确答案"},
+                "analysis": "",
                 "detectedAnswer": {},
                 "answerSource": "both",
                 "confidence": 0.9,
@@ -307,12 +364,25 @@ class MockRecognizer:
             return raw, ""
 
         options = list(sample.options or [])
+        sub_questions: list[dict] = []
         if sample.type == "choice":
             my_keys = option_keys(sample.my_answer, options)
             correct_keys = option_keys(sample.correct_answer, options)
             my_answer = {"keys": my_keys, "text": sample.my_answer}
             correct_answer = {"keys": correct_keys, "text": sample.correct_answer}
             answer_mode = "multiple" if max(len(my_keys), len(correct_keys)) > 1 else "single"
+        elif sample.type == "composite":
+            my_answer = {"keys": [], "text": ""}
+            correct_answer = {"keys": [], "text": ""}
+            answer_mode = "unknown"
+            for item in sample.sub_questions or []:
+                sub_questions.append(
+                    {
+                        "stem": str(item.get("stem") or ""),
+                        "myAnswer": {"text": str(item.get("myAnswer") or "")},
+                        "correctAnswer": {"text": str(item.get("correctAnswer") or "")},
+                    }
+                )
         else:
             my_answer = {"keys": [], "text": sample.my_answer}
             correct_answer = {"keys": [], "text": sample.correct_answer}
@@ -324,8 +394,10 @@ class MockRecognizer:
             "topic": sample.topic,
             "stem": sample.stem,
             "options": options,
+            "subQuestions": sub_questions,
             "myAnswer": my_answer,
             "correctAnswer": correct_answer,
+            "analysis": sample.analysis,
             "detectedAnswer": {},
             "answerSource": "both",
             "confidence": 0.99,
@@ -542,6 +614,77 @@ def normalize_recognition(
     stem = raw.stem.strip()
     options = [clean_option_text(item) for item in raw.options if clean_option_text(item)]
 
+    source = raw.answerSource
+    if source not in {"student", "correct", "both", "unknown"}:
+        source = "unknown"
+    field_confidence = {key: _clamp(value) for key, value in raw.fieldConfidence.items()}
+    analysis = raw.analysis.strip()
+
+    if raw.questionType == "composite":
+        sub_questions: list[SubQuestionOut] = []
+        for index, sub in enumerate(raw.subQuestions, start=1):
+            sub_stem = sub.stem.strip()
+            sub_mine = sub.myAnswer.text.strip()
+            sub_correct = sub.correctAnswer.text.strip()
+            if not (sub_stem or sub_mine or sub_correct):
+                continue
+            if source == "both":
+                if not sub_mine:
+                    warnings.append(f"题目 {index} 未识别到我的作答，请手动填写。")
+                if not sub_correct:
+                    warnings.append(f"题目 {index} 未识别到正确答案，请手动填写。")
+            elif source == "student":
+                sub_correct = ""
+                if not sub_mine:
+                    warnings.append(f"题目 {index} 未识别到我的作答，请手动填写。")
+            elif source == "correct":
+                sub_mine = ""
+                if not sub_correct:
+                    warnings.append(f"题目 {index} 未识别到正确答案，请手动填写。")
+            else:
+                detected = sub_mine or sub_correct
+                sub_mine = ""
+                sub_correct = ""
+                if detected:
+                    warnings.append(
+                        f"题目 {index} 检测到一处答案「{detected}」，但无法判断是我的作答还是正确答案，请手动填写。"
+                    )
+                else:
+                    warnings.append(f"题目 {index} 未识别到答案，请手动填写。")
+            if not sub_stem:
+                warnings.append(f"题目 {index} 没有识别到子问题题干，请手动填写。")
+            sub_questions.append(
+                SubQuestionOut(
+                    stem=sub_stem,
+                    myAnswer=sub_mine,
+                    correctAnswer=sub_correct,
+                )
+            )
+
+        if sub_questions:
+            composite_stem = stem or "综合题"
+            return RecognitionResultOut(
+                topic=topic,
+                stem=composite_stem,
+                type="composite",
+                options=[],
+                subQuestions=sub_questions,
+                myAnswer="",
+                correctAnswer="",
+                analysis=analysis,
+                myAnswerKeys=[],
+                correctAnswerKeys=[],
+                detectedAnswer="",
+                detectedAnswerKeys=[],
+                answerMode="unknown",
+                answerSource=source,
+                confidence=_clamp(raw.confidence),
+                fieldConfidence=field_confidence,
+                warnings=_dedupe(warnings),
+                rawText=raw.rawText.strip() or raw_text or composite_stem,
+            )
+        warnings.append("没有识别到完整的综合题小问，已按简答题处理。")
+
     detected = detect_question(stem)
     if len(options) < 2 and raw.options:
         detected_options = detect_question(" ".join(raw.options))
@@ -562,10 +705,6 @@ def normalize_recognition(
         options = []
         if raw.questionType == "choice":
             warnings.append("没有识别到完整选项，已按简答题处理。")
-
-    source = raw.answerSource
-    if source not in {"student", "correct", "both", "unknown"}:
-        source = "unknown"
 
     my_keys: list[str] = []
     correct_keys: list[str] = []
@@ -606,7 +745,11 @@ def normalize_recognition(
         my_answer = "".join(my_keys)
         correct_answer = "".join(correct_keys)
         detected_answer = "".join(detected_keys)
-        answer_mode = "multiple" if max(len(my_keys), len(correct_keys), len(detected_keys)) > 1 else raw.answerMode
+        answer_mode = (
+            "multiple"
+            if max(len(my_keys), len(correct_keys), len(detected_keys)) > 1
+            else raw.answerMode
+        )
         if answer_mode not in {"single", "multiple"}:
             answer_mode = "unknown" if not (my_keys or correct_keys or detected_keys) else "single"
     else:
@@ -639,17 +782,15 @@ def normalize_recognition(
         detected_answer = detected_text
         answer_mode = "unknown"
 
-    field_confidence = {
-        key: _clamp(value) for key, value in raw.fieldConfidence.items()
-    }
-
     return RecognitionResultOut(
         topic=topic,
         stem=stem,
         type=qtype,
         options=options,
+        subQuestions=[],
         myAnswer=my_answer,
         correctAnswer=correct_answer,
+        analysis=analysis,
         myAnswerKeys=my_keys,
         correctAnswerKeys=correct_keys,
         detectedAnswer=detected_answer,

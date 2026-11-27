@@ -27,6 +27,13 @@ export interface SummaryItem {
   updatedAt?: string;
 }
 
+/** 综合题里的小问 */
+export interface SubQuestion {
+  stem: string;
+  myAnswer: string;
+  correctAnswer: string;
+}
+
 export interface Mistake {
   id: MistakeId;
   subjectId: SubjectId;
@@ -41,8 +48,12 @@ export interface Mistake {
   type?: QuestionType;
   /** 选择题的选项，按 A/B/C/D 顺序存放 */
   options?: string[];
+  /** 综合题的子问题 */
+  subQuestions?: SubQuestion[];
   myAnswer: string;
   correctAnswer: string;
+  /** 题目解析（可选） */
+  analysis?: string;
   summary: SummaryItem[];
   /** 是否点击过「我明白啦」 */
   understood: boolean;
@@ -73,8 +84,12 @@ export interface RecognitionResult {
   stem: string;
   type: QuestionType;
   options: string[];
+  /** 综合题的子问题 */
+  subQuestions: SubQuestion[];
   myAnswer: string;
   correctAnswer: string;
+  /** 题目解析 */
+  analysis: string;
   /** 后端给出的提示，例如没识别到答案、需要手动填写 */
   warnings?: string[];
   /** 只检测到一处、但无法判断来源时的答案 */

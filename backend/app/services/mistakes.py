@@ -158,12 +158,45 @@ def _normalize_options(options: list[str]) -> list[str]:
     return cleaned
 
 
+def _clean_sub_questions(items) -> list[dict]:
+    """综合题的每个子问题都必须有题干、我的答案和正确答案。"""
+    cleaned: list[dict] = []
+    for index, item in enumerate(items or [], start=1):
+        if hasattr(item, "model_dump"):
+            item = item.model_dump()
+        stem = str(item.get("stem") or "").strip()
+        my_answer = str(item.get("myAnswer") or "").strip()
+        correct_answer = str(item.get("correctAnswer") or "").strip()
+        if not (stem or my_answer or correct_answer):
+            continue
+        if not stem:
+            raise BusinessError(12005, f"题目 {index} 不能没有子问题题干", 400)
+        if not my_answer:
+            raise BusinessError(12005, f"题目 {index} 不能没有我的答案", 400)
+        if not correct_answer:
+            raise BusinessError(12005, f"题目 {index} 不能没有正确答案", 400)
+        cleaned.append(
+            {
+                "stem": stem,
+                "myAnswer": my_answer,
+                "correctAnswer": correct_answer,
+            }
+        )
+    if not cleaned:
+        raise BusinessError(12005, "综合题至少需要 1 个子问题", 400)
+    return cleaned
+
+
 def create_mistake(db: Session, payload: MistakeCreate) -> MistakeOut:
-    chapter = subject_service.ensure_chapter_belongs(
-        db, payload.subjectId, payload.chapterId
-    )
+    chapter = subject_service.ensure_chapter_belongs(db, payload.subjectId, payload.chapterId)
     options = payload.options
-    if payload.type == "choice":
+    sub_questions: list[dict] = []
+    if payload.type == "composite":
+        options = []
+        sub_questions = _clean_sub_questions(payload.subQuestions)
+        my_answer = ""
+        correct_answer = ""
+    elif payload.type == "choice":
         options = _normalize_options(options)
         my_answer = _normalize_choice_answer(payload.myAnswer, options)
         correct_answer = _normalize_choice_answer(payload.correctAnswer, options)
@@ -179,8 +212,10 @@ def create_mistake(db: Session, payload: MistakeCreate) -> MistakeOut:
         stem=payload.stem,
         type=payload.type,
         options=options,
+        sub_questions=sub_questions,
         my_answer=my_answer,
         correct_answer=correct_answer,
+        analysis=payload.analysis,
         understood=False,
         meta={},
     )
@@ -202,34 +237,30 @@ def update_mistake(db: Session, mistake_id: int, payload: MistakeUpdate) -> Mist
         mistake.chapter_id = chapter_id
 
     new_type = data.get("type", mistake.type)
-    new_options = data.get("options", mistake.options)
-    if new_type == "short":
+    if new_type == "choice":
+        new_options = _normalize_options(list(data.get("options", mistake.options) or []))
+    else:
         new_options = []
-    elif new_type == "choice":
-        new_options = _normalize_options(list(new_options or []))
 
-    if "myAnswer" in data:
+    if new_type == "composite":
+        new_sub_questions = _clean_sub_questions(data.get("subQuestions", mistake.sub_questions))
+        my_answer = ""
+        correct_answer = ""
+    else:
+        new_sub_questions = []
+        my_answer = data.get("myAnswer")
+        my_answer = mistake.my_answer if my_answer is None else my_answer
+        correct_answer = data.get("correctAnswer")
+        correct_answer = mistake.correct_answer if correct_answer is None else correct_answer
         if new_type == "choice":
-            mistake.my_answer = _normalize_choice_answer(data["myAnswer"], new_options)
-        else:
-            mistake.my_answer = data["myAnswer"]
-    elif "type" in data and new_type == "choice":
-        mistake.my_answer = _normalize_choice_answer(mistake.my_answer, new_options)
-
-    if "correctAnswer" in data:
-        if new_type == "choice":
-            mistake.correct_answer = _normalize_choice_answer(
-                data["correctAnswer"], new_options
-            )
-        else:
-            mistake.correct_answer = data["correctAnswer"]
-    elif "type" in data and new_type == "choice":
-        mistake.correct_answer = _normalize_choice_answer(
-            mistake.correct_answer, new_options
-        )
+            my_answer = _normalize_choice_answer(my_answer, new_options)
+            correct_answer = _normalize_choice_answer(correct_answer, new_options)
 
     mistake.type = new_type
     mistake.options = new_options
+    mistake.sub_questions = new_sub_questions
+    mistake.my_answer = my_answer
+    mistake.correct_answer = correct_answer
     if "topic" in data:
         topic = (data["topic"] or "").strip()
         mistake.topic = topic or subject_service.get_chapter(db, chapter_id).name
@@ -238,10 +269,17 @@ def update_mistake(db: Session, mistake_id: int, payload: MistakeUpdate) -> Mist
         if not stem:
             raise BusinessError(42200, "题干不能为空", 422)
         mistake.stem = stem
-    if not mistake.my_answer:
-        raise BusinessError(12005, "我的答案不能为空", 400)
-    if not mistake.correct_answer:
-        raise BusinessError(12005, "正确答案不能为空", 400)
+    if "analysis" in data:
+        mistake.analysis = (data["analysis"] or "").strip()
+
+    if new_type == "composite":
+        if not mistake.sub_questions:
+            raise BusinessError(12005, "综合题至少需要 1 个子问题", 400)
+    else:
+        if not mistake.my_answer:
+            raise BusinessError(12005, "我的答案不能为空", 400)
+        if not mistake.correct_answer:
+            raise BusinessError(12005, "正确答案不能为空", 400)
 
     db.commit()
     db.refresh(mistake)
@@ -250,9 +288,7 @@ def update_mistake(db: Session, mistake_id: int, payload: MistakeUpdate) -> Mist
 
 def replace_summaries(db: Session, mistake_id: int, payload: SummaryUpdate) -> MistakeOut:
     mistake = get_mistake_model(db, mistake_id)
-    existing = {
-        item.id: item for item in mistake.summaries if not item.is_deleted
-    }
+    existing = {item.id: item for item in mistake.summaries if not item.is_deleted}
     seen: set[int] = set()
 
     for index, item in enumerate(payload.items):
@@ -345,8 +381,17 @@ def mistake_to_out(mistake: Mistake) -> MistakeOut:
         stem=mistake.stem,
         type=mistake.type,
         options=list(mistake.options or []),
+        subQuestions=[
+            {
+                "stem": str(item.get("stem") or ""),
+                "myAnswer": str(item.get("myAnswer") or ""),
+                "correctAnswer": str(item.get("correctAnswer") or ""),
+            }
+            for item in (mistake.sub_questions or [])
+        ],
         myAnswer=mistake.my_answer,
         correctAnswer=mistake.correct_answer,
+        analysis=mistake.analysis,
         summary=[summary_to_out(item) for item in summaries],
         understood=mistake.understood,
         understoodAt=format_local(mistake.understood_at),

@@ -1,5 +1,5 @@
-/** 题型：简答题保持原有样式，选择题额外展示全部选项 */
-export type QuestionType = "choice" | "short";
+/** 题型：简答题、选择题，综合题是一个题干带多个子问题 */
+export type QuestionType = "choice" | "short" | "composite";
 
 export const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 

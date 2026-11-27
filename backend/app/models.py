@@ -164,8 +164,10 @@ class Mistake(TimestampMixin, Base):
     stem: Mapped[str] = mapped_column(Text(), nullable=False)
     type: Mapped[str] = mapped_column(String(16), nullable=False, default="short")
     options: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    sub_questions: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
     my_answer: Mapped[str] = mapped_column(Text(), nullable=False)
     correct_answer: Mapped[str] = mapped_column(Text(), nullable=False)
+    analysis: Mapped[str] = mapped_column(Text(), nullable=False, default="")
     understood: Mapped[bool] = mapped_column(
         Boolean(), nullable=False, default=False, server_default=false()
     )
@@ -270,8 +272,10 @@ class RecognitionSample(TimestampMixin, Base):
     stem: Mapped[str] = mapped_column(Text(), nullable=False)
     type: Mapped[str] = mapped_column(String(16), nullable=False, default="short")
     options: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    sub_questions: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
     my_answer: Mapped[str] = mapped_column(Text(), nullable=False)
     correct_answer: Mapped[str] = mapped_column(Text(), nullable=False)
+    analysis: Mapped[str] = mapped_column(Text(), nullable=False, default="")
 
     subject: Mapped[Subject | None] = relationship()
     chapter: Mapped[Chapter | None] = relationship()
