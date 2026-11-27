@@ -4,24 +4,28 @@ import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
 import MistakeDetail from "./MistakeDetail.vue";
+import MistakeAnswers from "./MistakeAnswers.vue";
+import SubjectPicker from "./SubjectPicker.vue";
 import { updateMistakeSummary } from "../data/store";
-import type { Mistake } from "../data/mock";
+import type { Mistake, Subject } from "../data/mock";
 import { formatMistakeDate } from "../data/time";
 
 const props = defineProps<{
   open: boolean;
   anchor: { x: number; y: number; w: number; h: number };
+  /** 归档页自己的学科筛选，和桌宠菜单互不影响 */
+  subject: Subject;
   mistakes: Mistake[];
 }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; subject: [subject: Subject] }>();
 
 const chapterFilter = ref("全部");
 const selected = ref<Mistake | null>(null);
 
 const archived = computed(() =>
   props.mistakes
-    .filter((m) => m.understood)
+    .filter((m) => m.understood && m.subject === props.subject)
     .slice()
     .sort((a, b) =>
       (b.understoodAt ?? b.createdAt).localeCompare(
@@ -30,7 +34,7 @@ const archived = computed(() =>
     ),
 );
 
-/** 归档里的章节 tab：跨科目按章节归类，同一章节名合并计数 */
+/** 章节 tab 跟随当前学科，只列出真正有归档题目的章节 */
 const chapterOptions = computed(() => {
   const counts = new Map<string, number>();
   for (const m of archived.value) {
@@ -50,10 +54,19 @@ const subtitle = computed(() => {
     return `${selected.value.subject} / ${selected.value.chapter} · ${selected.value.topic}`;
   }
   if (chapterFilter.value === "全部") {
-    return `共 ${archived.value.length} 道 · 点过「我明白啦」的题目都在这里`;
+    return `${props.subject} · 共 ${archived.value.length} 道 · 点过「我明白啦」的题目都在这里`;
   }
-  return `${chapterFilter.value} · ${visible.value.length} 道已掌握`;
+  return `${props.subject} · ${chapterFilter.value} · ${visible.value.length} 道已掌握`;
 });
+
+/** 详情页的关闭按钮只退回列表，不收起整个面板 */
+function onPanelClose() {
+  if (selected.value) {
+    selected.value = null;
+    return;
+  }
+  emit("close");
+}
 
 function openDetail(m: Mistake) {
   selected.value = m;
@@ -74,6 +87,15 @@ function onCardKeydown(e: KeyboardEvent, m: Mistake) {
 }
 
 watch(
+  () => props.subject,
+  () => {
+    chapterFilter.value = "全部";
+    selected.value = null;
+  },
+  { flush: "sync" },
+);
+
+watch(
   () => props.open,
   (open) => {
     if (!open) selected.value = null;
@@ -92,12 +114,14 @@ watch(
     :width="430"
     :height="640"
     :headless="!!selected"
-    @close="emit('close')"
+    @close="onPanelClose"
   >
     <template #actions>
-      <span v-if="!selected" class="archive-count" title="归档总数">
-        {{ archived.length }}
-      </span>
+      <SubjectPicker
+        v-if="!selected"
+        :subject="subject"
+        @select="emit('subject', $event)"
+      />
     </template>
 
     <Transition name="panel-page" mode="out-in">
@@ -138,7 +162,7 @@ watch(
         <p class="empty-title">
           {{
             archived.length === 0
-              ? "还没有归档的错题"
+              ? `「${subject}」还没有归档的错题`
               : `「${chapterFilter}」还没有归档`
           }}
         </p>
@@ -172,14 +196,7 @@ watch(
 
           <p class="stem">{{ m.stem }}</p>
 
-          <div class="answer wrong">
-            <span class="answer-label">我的答案</span>
-            <span class="answer-text">{{ m.myAnswer }}</span>
-          </div>
-          <div class="answer right">
-            <span class="answer-label">正确答案</span>
-            <span class="answer-text">{{ m.correctAnswer }}</span>
-          </div>
+          <MistakeAnswers :mistake="m" compact />
 
           <div class="summary-wrap" @click.stop>
             <MistakeSummary
@@ -199,18 +216,6 @@ watch(
 </template>
 
 <style scoped>
-.archive-count {
-  flex: none;
-  min-width: 24px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(34, 197, 94, 0.12);
-  font-size: 11px;
-  font-weight: 650;
-  color: #15803d;
-  text-align: center;
-}
-
 .chapter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -368,48 +373,6 @@ watch(
   font-size: 12.5px;
   line-height: 1.7;
   color: #3c4459;
-  word-break: break-word;
-}
-
-.answer {
-  display: flex;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 7px 9px;
-  border-radius: 9px;
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-
-.answer.wrong {
-  background: rgba(239, 68, 68, 0.06);
-}
-
-.answer.right {
-  background: rgba(34, 197, 94, 0.07);
-}
-
-.answer-label {
-  flex: none;
-  width: 52px;
-  font-weight: 600;
-}
-
-.answer.wrong .answer-label {
-  color: #d95454;
-}
-
-.answer.right .answer-label {
-  color: #199a58;
-}
-
-.answer-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  overflow: hidden;
-  min-width: 0;
-  color: #4a5266;
   word-break: break-word;
 }
 

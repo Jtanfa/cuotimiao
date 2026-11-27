@@ -1,4 +1,5 @@
 import { addMinutesIso } from "./time";
+import { optionLetter, type QuestionType } from "./question";
 
 /** 科目名；支持在菜单里动态新增 */
 export type Subject = string;
@@ -23,6 +24,10 @@ export interface Mistake {
   chapter: string;
   topic: string;
   stem: string;
+  /** 缺省视为简答题 */
+  type?: QuestionType;
+  /** 选择题的选项，按 A/B/C/D 顺序存放 */
+  options?: string[];
   myAnswer: string;
   correctAnswer: string;
   summary: SummaryItem[];
@@ -331,7 +336,13 @@ function wrapText(text: string, perLine: number, maxLines: number) {
 
 /** 生成一张「拍照的题目纸」占位图，接后端后换成真实图片即可 */
 export function questionImage(m: Mistake): string {
-  const lines = wrapText(m.stem, 21, 6);
+  const questionText =
+    m.type === "choice" && m.options?.length
+      ? `${m.stem} ${m.options
+          .map((option, i) => `${optionLetter(i)}. ${option}`)
+          .join(" ")}`
+      : m.stem;
+  const lines = wrapText(questionText, 21, 6);
   const body = lines
     .map(
       (line, i) =>

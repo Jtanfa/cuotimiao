@@ -10,6 +10,7 @@ import {
   type SummaryItem,
 } from "./mock";
 import { nowLocalIso } from "./time";
+import { detectQuestion, type QuestionType } from "./question";
 
 export type Progress = 1 | 2 | 3;
 
@@ -19,10 +20,27 @@ export const PROGRESS_LABELS: Record<Progress, string> = {
   3: "已掌握",
 };
 
+/** 把种子数据里的内联选项拆出来，也兼容后端返回的旧数据 */
+function withQuestionMeta(item: Mistake): Mistake {
+  if (item.type) return item;
+  const detected = detectQuestion(item.stem);
+  return {
+    ...item,
+    type: detected.type,
+    options: detected.options,
+    stem: detected.stem,
+  };
+}
+
 /** 会话内共享的科目 / 错题 / 统计数据；接后端后由接口数据替换 */
 export const subjectStore = reactive({
   list: SUBJECTS.map((s) => ({ ...s })) as SubjectInfo[],
-  mistakes: { ...MISTAKES } as Record<string, Mistake[]>,
+  mistakes: Object.fromEntries(
+    Object.entries(MISTAKES).map(([subject, list]) => [
+      subject,
+      list.map(withQuestionMeta),
+    ]),
+  ) as Record<string, Mistake[]>,
   stats: { ...STATS } as Record<string, SubjectStat>,
 });
 
@@ -116,6 +134,8 @@ export interface NewMistakeInput {
   chapter: string;
   topic: string;
   stem: string;
+  type: QuestionType;
+  options: string[];
   myAnswer: string;
   correctAnswer: string;
 }
@@ -131,6 +151,11 @@ export function addMistake(input: NewMistakeInput): Mistake {
     chapter: input.chapter,
     topic: input.topic.trim() || input.chapter,
     stem: input.stem.trim(),
+    type: input.type,
+    options:
+      input.type === "choice"
+        ? input.options.map((option) => option.trim()).filter(Boolean)
+        : [],
     myAnswer: input.myAnswer.trim(),
     correctAnswer: input.correctAnswer.trim(),
     summary: [],

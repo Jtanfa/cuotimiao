@@ -1,16 +1,25 @@
+import { detectQuestion, type QuestionType } from "./question";
+
 /** 识别结果的数据形状；接后端后由 OCR 服务返回同样的字段 */
 export interface RecognitionResult {
   topic: string;
   stem: string;
+  /** 根据识别内容自动判断的题型 */
+  type: QuestionType;
+  /** 选择题的选项，按 A/B/C/D 顺序存放 */
+  options: string[];
   myAnswer: string;
   correctAnswer: string;
 }
+
+/** 模拟数据只写题干和答案，题型与选项由 detectQuestion 统一推断 */
+type RecognitionSeed = Omit<RecognitionResult, "type" | "options">;
 
 /**
  * 演示用的模拟识别结果。真正接后端后，这里整体替换成接口返回值；
  * 确认页依然使用同一份字段，所以界面不需要再改。
  */
-const BY_CHAPTER: Record<string, RecognitionResult> = {
+const BY_CHAPTER: Record<string, RecognitionSeed> = {
   三角函数: {
     topic: "辅助角公式",
     stem: "已知函数 f(x)=2sin x·cos x + 2√3cos²x，求 f(x) 的最小正周期和最大值。",
@@ -64,7 +73,7 @@ const BY_CHAPTER: Record<string, RecognitionResult> = {
   },
 };
 
-const BY_SUBJECT: Record<string, RecognitionResult> = {
+const BY_SUBJECT: Record<string, RecognitionSeed> = {
   数学: {
     topic: "函数与导数",
     stem: "已知函数 f(x)=x³-3x+1，求 f(x) 在区间 [-2,2] 上的单调区间与极值。",
@@ -99,24 +108,37 @@ const BY_SUBJECT: Record<string, RecognitionResult> = {
   },
 };
 
-const FALLBACK: RecognitionResult = {
+const FALLBACK: RecognitionSeed = {
   topic: "新录入题目",
   stem: "（模拟识别）已知条件：……，求：……。",
   myAnswer: "（模拟识别）这里会显示识别出的我的答案。",
   correctAnswer: "（模拟识别）这里会显示识别出的正确答案。",
 };
 
+function withQuestionMeta(seed: RecognitionSeed): RecognitionResult {
+  const detected = detectQuestion(seed.stem);
+  return {
+    ...seed,
+    stem: detected.stem,
+    type: detected.type,
+    options: detected.options,
+  };
+}
+
 export function mockRecognition(
   subject: string,
   chapter: string,
 ): RecognitionResult {
   const byChapter = BY_CHAPTER[chapter];
-  if (byChapter) return { ...byChapter };
+  if (byChapter) return withQuestionMeta(byChapter);
 
   const bySubject = BY_SUBJECT[subject];
   if (bySubject) {
-    return { ...bySubject, topic: bySubject.topic || chapter };
+    return withQuestionMeta({
+      ...bySubject,
+      topic: bySubject.topic || chapter,
+    });
   }
 
-  return { ...FALLBACK, topic: chapter || FALLBACK.topic };
+  return withQuestionMeta({ ...FALLBACK, topic: chapter || FALLBACK.topic });
 }

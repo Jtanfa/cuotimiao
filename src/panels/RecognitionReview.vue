@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { RecognitionResult } from "../data/recognition";
+import { optionKey, optionLetter } from "../data/question";
 
 const props = defineProps<{
   open: boolean;
@@ -18,33 +19,63 @@ const emit = defineEmits<{
 const form = reactive<RecognitionResult>({
   topic: "",
   stem: "",
+  type: "short",
+  options: [],
   myAnswer: "",
   correctAnswer: "",
 });
 
 const card = ref<HTMLElement>();
 
-const canConfirm = computed(
+const isChoice = computed(() => form.type === "choice");
+const validOptions = computed(
   () =>
+    form.options.length >= 2 &&
+    form.options.every((option) => option.trim().length > 0),
+);
+
+const canConfirm = computed(() => {
+  const base =
     form.stem.trim().length > 0 &&
     form.myAnswer.trim().length > 0 &&
-    form.correctAnswer.trim().length > 0,
-);
+    form.correctAnswer.trim().length > 0;
+  if (!isChoice.value) return base;
+  return base && validOptions.value;
+});
 
 function fill() {
   const sample = props.sample;
   if (!sample) return;
   form.topic = sample.topic;
   form.stem = sample.stem;
+  form.type = sample.type;
+  form.options = [...sample.options];
   form.myAnswer = sample.myAnswer;
   form.correctAnswer = sample.correctAnswer;
+
+  if (sample.type === "choice") {
+    // 选项答案统一归一成字母，方便在确认页直接点选
+    form.myAnswer = optionKey(sample.myAnswer, sample.options) ?? "";
+    form.correctAnswer = optionKey(sample.correctAnswer, sample.options) ?? "";
+  }
+}
+
+function pickAnswer(kind: "mine" | "correct", index: number) {
+  const key = optionLetter(index);
+  if (kind === "mine") form.myAnswer = key;
+  else form.correctAnswer = key;
 }
 
 function confirm() {
   if (!canConfirm.value) return;
+  const options = isChoice.value
+    ? form.options.map((option) => option.trim())
+    : [];
   emit("confirm", {
     topic: form.topic.trim() || props.chapter,
     stem: form.stem.trim(),
+    type: isChoice.value ? "choice" : "short",
+    options,
     myAnswer: form.myAnswer.trim(),
     correctAnswer: form.correctAnswer.trim(),
   });
@@ -113,9 +144,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
               <div class="tags">
                 <span class="subject-tag">{{ subject }}</span>
                 <span class="chapter-tag">{{ chapter }}</span>
+                <span class="type-tag" :class="{ choice: isChoice }">
+                  {{ isChoice ? "选择题" : "简答题" }}
+                </span>
               </div>
               <p class="meta-note">
-                当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。
+                {{
+                  isChoice
+                    ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案。"
+                    : "当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。"
+                }}
               </p>
             </div>
           </div>
@@ -124,30 +162,86 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <span class="label">题干</span>
             <textarea
               v-model="form.stem"
-              rows="4"
+              :rows="isChoice ? 3 : 4"
               placeholder="识别到的题目内容"
             />
           </label>
 
-          <label class="field">
-            <span class="label wrong-label">我的答案</span>
-            <textarea
-              v-model="form.myAnswer"
-              class="wrong-input"
-              rows="3"
-              placeholder="识别到的我的答案"
-            />
-          </label>
+          <template v-if="isChoice">
+            <div class="field">
+              <span class="label">选项</span>
+              <div class="option-editor">
+                <label
+                  v-for="(_, i) in form.options"
+                  :key="i"
+                  class="option-row"
+                >
+                  <span class="option-key">{{ optionLetter(i) }}</span>
+                  <input
+                    v-model="form.options[i]"
+                    type="text"
+                    placeholder="选项内容"
+                  />
+                </label>
+              </div>
+            </div>
 
-          <label class="field">
-            <span class="label right-label">正确答案</span>
-            <textarea
-              v-model="form.correctAnswer"
-              class="right-input"
-              rows="3"
-              placeholder="识别到的正确答案"
-            />
-          </label>
+            <div class="choice-answers">
+              <div class="choice-field">
+                <span class="label wrong-label">我的答案</span>
+                <div class="choice-chips">
+                  <button
+                    v-for="(_, i) in form.options"
+                    :key="i"
+                    type="button"
+                    class="choice-chip wrong"
+                    :class="{ on: form.myAnswer === optionLetter(i) }"
+                    @click="pickAnswer('mine', i)"
+                  >
+                    {{ optionLetter(i) }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="choice-field">
+                <span class="label right-label">正确答案</span>
+                <div class="choice-chips">
+                  <button
+                    v-for="(_, i) in form.options"
+                    :key="i"
+                    type="button"
+                    class="choice-chip right"
+                    :class="{ on: form.correctAnswer === optionLetter(i) }"
+                    @click="pickAnswer('correct', i)"
+                  >
+                    {{ optionLetter(i) }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template v-else>
+            <label class="field">
+              <span class="label wrong-label">我的答案</span>
+              <textarea
+                v-model="form.myAnswer"
+                class="wrong-input"
+                rows="3"
+                placeholder="识别到的我的答案"
+              />
+            </label>
+
+            <label class="field">
+              <span class="label right-label">正确答案</span>
+              <textarea
+                v-model="form.correctAnswer"
+                class="right-input"
+                rows="3"
+                placeholder="识别到的正确答案"
+              />
+            </label>
+          </template>
 
           <label class="field">
             <span class="label">知识点</span>
@@ -343,6 +437,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   background: rgba(43, 50, 66, 0.07);
 }
 
+.type-tag {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #7a5cc4;
+  background: rgba(124, 92, 247, 0.1);
+}
+
+.type-tag.choice {
+  color: #4a6cf7;
+  background: rgba(74, 108, 247, 0.11);
+}
+
 .meta-note {
   margin: 7px 0 0;
   font-size: 10.5px;
@@ -411,6 +520,100 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 .right-input:focus {
   border-color: rgba(25, 154, 88, 0.7);
   box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.12);
+}
+
+/* 选择题：选项编辑 + 字母选择 */
+.option-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.option-key {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: rgba(43, 50, 66, 0.07);
+  font-size: 10px;
+  font-weight: 700;
+  color: #5a6377;
+}
+
+.option-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+
+.choice-answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.choice-answers + .field {
+  margin-top: 12px;
+}
+
+.choice-field .label {
+  margin-bottom: 7px;
+}
+
+.choice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.choice-chip {
+  width: 30px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.12s ease;
+}
+
+.choice-chip:active {
+  transform: scale(0.94);
+}
+
+.choice-chip.wrong {
+  border: 1px solid rgba(217, 84, 84, 0.24);
+  color: #d95454;
+}
+
+.choice-chip.wrong.on {
+  border-color: rgba(217, 84, 84, 0.55);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.choice-chip.right {
+  border: 1px solid rgba(25, 154, 88, 0.24);
+  color: #199a58;
+}
+
+.choice-chip.right.on {
+  border-color: rgba(25, 154, 88, 0.55);
+  background: rgba(34, 197, 94, 0.12);
 }
 
 .foot {

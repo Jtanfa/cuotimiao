@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
+import MistakeAnswers from "./MistakeAnswers.vue";
 import type { Mistake, SummaryItem } from "../data/mock";
 import { formatMistakeDate, formatMistakeDateTime } from "../data/time";
 
@@ -46,14 +47,7 @@ const emit = defineEmits<{
 
     <section class="block">
       <h4>答案</h4>
-      <div class="answer wrong">
-        <span class="answer-label">我的答案</span>
-        <span class="answer-text">{{ mistake.myAnswer }}</span>
-      </div>
-      <div class="answer right">
-        <span class="answer-label">正确答案</span>
-        <span class="answer-text">{{ mistake.correctAnswer }}</span>
-      </div>
+      <MistakeAnswers :mistake="mistake" detail />
     </section>
 
     <MistakeSummary
@@ -155,44 +149,4 @@ const emit = defineEmits<{
   word-break: break-word;
 }
 
-.answer {
-  display: flex;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  font-size: 12px;
-  line-height: 1.65;
-}
-
-.answer + .answer {
-  margin-top: 6px;
-}
-
-.answer.wrong {
-  background: rgba(239, 68, 68, 0.06);
-}
-
-.answer.right {
-  background: rgba(34, 197, 94, 0.07);
-}
-
-.answer-label {
-  flex: none;
-  width: 54px;
-  font-weight: 600;
-}
-
-.answer.wrong .answer-label {
-  color: #d95454;
-}
-
-.answer.right .answer-label {
-  color: #199a58;
-}
-
-.answer-text {
-  min-width: 0;
-  color: #4a5266;
-  word-break: break-word;
-}
 </style>

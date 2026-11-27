@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
+import MistakeAnswers from "./MistakeAnswers.vue";
 import { chaptersOf, markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
 import { nowLocalIso } from "../data/time";
 import {
@@ -270,14 +271,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
               <img :src="image" alt="题目图片" draggable="false" />
             </figure>
 
-            <div class="answer wrong">
-              <span class="answer-label">我的答案</span>
-              <span class="answer-text">{{ current.myAnswer }}</span>
-            </div>
-            <div class="answer right">
-              <span class="answer-label">正确答案</span>
-              <span class="answer-text">{{ current.correctAnswer }}</span>
-            </div>
+            <MistakeAnswers :mistake="current" />
 
             <MistakeSummary
               :key="current.id"
@@ -588,43 +582,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   width: 100%;
   height: auto;
   user-select: none;
-}
-
-.answer {
-  display: flex;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 7px 9px;
-  border-radius: 9px;
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-
-.answer.wrong {
-  background: rgba(239, 68, 68, 0.06);
-}
-
-.answer.right {
-  background: rgba(34, 197, 94, 0.07);
-}
-
-.answer-label {
-  flex: none;
-  width: 52px;
-  font-weight: 600;
-}
-
-.answer.wrong .answer-label {
-  color: #d95454;
-}
-
-.answer.right .answer-label {
-  color: #199a58;
-}
-
-.answer-text {
-  color: #4a5266;
-  word-break: break-word;
 }
 
 .nav {

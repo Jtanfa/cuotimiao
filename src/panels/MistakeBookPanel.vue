@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
 import MistakeDetail from "./MistakeDetail.vue";
+import MistakeAnswers from "./MistakeAnswers.vue";
+import SubjectPicker from "./SubjectPicker.vue";
 import {
   addChapter,
   chaptersOf,
   markUnderstood,
   progressOf,
-  subjectStore,
   updateMistakeSummary,
 } from "../data/store";
 import type { Mistake, Subject } from "../data/mock";
@@ -29,9 +30,6 @@ const selected = ref<Mistake | null>(null);
 const addingChapter = ref(false);
 const newChapter = ref("");
 const chapterError = ref("");
-
-const subjectOpen = ref(false);
-const subjectRoot = ref<HTMLElement>();
 
 const chapters = computed(() => chaptersOf(props.subject));
 
@@ -79,30 +77,18 @@ function selectChapter(name: string) {
   chapterFilter.value = name;
 }
 
-function toggleSubject() {
-  subjectOpen.value = !subjectOpen.value;
-}
-
 function chooseSubject(id: Subject) {
-  subjectOpen.value = false;
   if (id !== props.subject) emit("subject", id);
 }
 
-function onDocPointerDown(e: PointerEvent) {
-  if (!subjectOpen.value) return;
-  if (subjectRoot.value && !subjectRoot.value.contains(e.target as Node)) {
-    subjectOpen.value = false;
+/** 详情页的关闭按钮只退回列表，不收起整个面板 */
+function onPanelClose() {
+  if (selected.value) {
+    selected.value = null;
+    return;
   }
+  emit("close");
 }
-
-watch(subjectOpen, (open) => {
-  if (open) document.addEventListener("pointerdown", onDocPointerDown, true);
-  else document.removeEventListener("pointerdown", onDocPointerDown, true);
-});
-
-onBeforeUnmount(() =>
-  document.removeEventListener("pointerdown", onDocPointerDown, true),
-);
 
 function startAddChapter() {
   addingChapter.value = true;
@@ -134,7 +120,6 @@ watch(
     selected.value = null;
     addingChapter.value = false;
     chapterError.value = "";
-    subjectOpen.value = false;
   },
   { flush: "sync" },
 );
@@ -142,10 +127,7 @@ watch(
 watch(
   () => props.open,
   (open) => {
-    if (!open) {
-      subjectOpen.value = false;
-      selected.value = null;
-    }
+    if (!open) selected.value = null;
   },
 );
 </script>
@@ -161,37 +143,14 @@ watch(
     :width="430"
     :height="624"
     :headless="!!selected"
-    @close="emit('close')"
+    @close="onPanelClose"
   >
     <template #actions>
-      <div v-if="!selected" ref="subjectRoot" class="subject-wrap">
-        <button
-          type="button"
-          class="subject-chip"
-          :class="{ on: subjectOpen }"
-          title="切换科目"
-          @click="toggleSubject"
-        >
-          {{ subject }}
-          <span class="chev" :class="{ up: subjectOpen }">▾</span>
-        </button>
-
-        <Transition name="subject-menu">
-          <div v-if="subjectOpen" class="subject-menu">
-            <button
-              v-for="s in subjectStore.list"
-              :key="s.id"
-              type="button"
-              class="subject-item"
-              :class="{ current: s.id === subject }"
-              @click="chooseSubject(s.id)"
-            >
-              <span class="name">{{ s.id }}</span>
-              <span v-if="s.id === subject" class="check">✓</span>
-            </button>
-          </div>
-        </Transition>
-      </div>
+      <SubjectPicker
+        v-if="!selected"
+        :subject="subject"
+        @select="chooseSubject"
+      />
     </template>
 
     <Transition name="panel-page" mode="out-in">
@@ -290,14 +249,7 @@ watch(
 
           <p class="stem">{{ m.stem }}</p>
 
-          <div class="answer wrong">
-            <span class="answer-label">我的答案</span>
-            <span class="answer-text">{{ m.myAnswer }}</span>
-          </div>
-          <div class="answer right">
-            <span class="answer-label">正确答案</span>
-            <span class="answer-text">{{ m.correctAnswer }}</span>
-          </div>
+          <MistakeAnswers :mistake="m" compact />
 
           <div class="summary-wrap" @click.stop>
             <MistakeSummary
@@ -318,123 +270,6 @@ watch(
 </template>
 
 <style scoped>
-.subject-wrap {
-  position: relative;
-  flex: none;
-}
-
-.subject-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 9px;
-  border: 0;
-  border-radius: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #4a6cf7;
-  background: rgba(74, 108, 247, 0.1);
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    color 0.15s ease;
-}
-
-.subject-chip:hover,
-.subject-chip.on {
-  background: rgba(74, 108, 247, 0.17);
-}
-
-.chev {
-  margin-left: -1px;
-  font-size: 8px;
-  color: #7f96e8;
-  transition: transform 0.18s ease;
-}
-
-.chev.up {
-  transform: rotate(180deg);
-}
-
-.subject-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 8;
-  width: 168px;
-  max-height: 232px;
-  overflow-y: auto;
-  padding: 5px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.98);
-  border: 1px solid rgba(43, 50, 66, 0.08);
-  box-shadow: 0 16px 36px rgba(23, 32, 52, 0.18);
-  backdrop-filter: blur(16px);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(43, 50, 66, 0.16) transparent;
-}
-
-.subject-menu::-webkit-scrollbar {
-  width: 5px;
-}
-
-.subject-menu::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: rgba(43, 50, 66, 0.14);
-}
-
-.subject-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  font-size: 11.5px;
-  color: #3a4256;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.subject-item:hover {
-  background: rgba(43, 50, 66, 0.06);
-}
-
-.subject-item.current {
-  background: rgba(74, 108, 247, 0.09);
-  color: #4a6cf7;
-  font-weight: 600;
-}
-
-.subject-item .name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.check {
-  margin-left: auto;
-  font-size: 10.5px;
-}
-
-.subject-menu-enter-active,
-.subject-menu-leave-active {
-  transition:
-    opacity 0.15s ease,
-    transform 0.18s ease;
-}
-
-.subject-menu-enter-from,
-.subject-menu-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.97);
-}
-
 .chapter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -634,48 +469,6 @@ watch(
   font-size: 12.5px;
   line-height: 1.7;
   color: #3c4459;
-  word-break: break-word;
-}
-
-.answer {
-  display: flex;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 7px 9px;
-  border-radius: 9px;
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-
-.answer.wrong {
-  background: rgba(239, 68, 68, 0.06);
-}
-
-.answer.right {
-  background: rgba(34, 197, 94, 0.07);
-}
-
-.answer-label {
-  flex: none;
-  width: 52px;
-  font-weight: 600;
-}
-
-.answer.wrong .answer-label {
-  color: #d95454;
-}
-
-.answer.right .answer-label {
-  color: #199a58;
-}
-
-.answer-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  overflow: hidden;
-  min-width: 0;
-  color: #4a5266;
   word-break: break-word;
 }
 

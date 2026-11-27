@@ -26,6 +26,8 @@ const activePanel = ref<PanelName>(null);
 const subject = ref<Subject>("数学");
 /** 错题本自己的学科筛选，和桌宠菜单互不影响 */
 const bookSubject = ref<Subject>("数学");
+/** 归档页自己的学科筛选；每次打开默认跟随桌宠脚下的学科 */
+const archiveSubject = ref<Subject>("数学");
 const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
 const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
@@ -159,8 +161,14 @@ function closePanel() {
 
 function togglePanel(name: Exclude<PanelName, null>) {
   hideHint();
-  activePanel.value = activePanel.value === name ? null : name;
-  if (activePanel.value === null) setMood("idle");
+  if (activePanel.value === name) {
+    activePanel.value = null;
+    setMood("idle");
+    return;
+  }
+  // 归档每次打开都从桌宠脚下的学科开始，但进来之后自己切换不影响桌宠
+  if (name === "archive") archiveSubject.value = subject.value;
+  activePanel.value = name;
 }
 
 function changeSubject(next: Subject) {
@@ -307,6 +315,8 @@ function onReviewConfirm(values: RecognitionResult) {
     chapter: draft.chapter,
     topic: values.topic,
     stem: values.stem,
+    type: values.type,
+    options: values.options,
     myAnswer: values.myAnswer,
     correctAnswer: values.correctAnswer,
   });
@@ -479,7 +489,9 @@ onBeforeUnmount(() => {
   <ArchivePanel
     :open="activePanel === 'archive'"
     :anchor="petRect"
+    :subject="archiveSubject"
     :mistakes="allMistakes"
+    @subject="archiveSubject = $event"
     @close="closePanel"
   />
 
