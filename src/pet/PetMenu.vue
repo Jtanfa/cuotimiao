@@ -98,6 +98,19 @@ onBeforeUnmount(() =>
       title="切换科目"
       @click="togglePicker"
     >
+      <svg
+        class="book-ico"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.35"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M8 4.4C6.8 3.4 5.3 3 3.4 3H2.5v9.8h1c1.8 0 3.3.4 4.5 1.3V4.4Z" />
+        <path d="M8 4.4C9.2 3.4 10.7 3 12.6 3h.9v9.8h-1c-1.8 0-3.3.4-4.5 1.3V4.4Z" />
+      </svg>
       {{ subject }}
       <span class="chev" :class="{ up: pickerOpen }">▾</span>
     </button>
@@ -272,6 +285,19 @@ onBeforeUnmount(() =>
   font-size: 9px;
   color: #8b93a7;
   transition: transform 0.18s ease;
+}
+
+.book-ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin-top: -1px;
+  color: #7b8499;
+  transition: color 0.15s ease;
+}
+
+.item.subject.on .book-ico {
+  color: #4a6cf7;
 }
 
 .chev.up {
