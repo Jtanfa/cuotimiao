@@ -6,10 +6,9 @@ import MistakeSummary from "./MistakeSummary.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
 import MistakeDetail from "./MistakeDetail.vue";
 import { chaptersOf, markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
-import { nowLocalIso } from "../data/time";
+import { formatMistakeDate, nowLocalIso } from "../data/time";
 import {
   WEEK_LABELS,
-  questionImage,
   type Mistake,
   type Subject,
   type SubjectStat,
@@ -31,7 +30,7 @@ const emit = defineEmits<{
 }>();
 
 const index = ref(0);
-const order = ref<number[]>([]);
+const order = ref<string[]>([]);
 const dir = ref<1 | -1>(1);
 const chapterFilter = ref("全部");
 /** 随机复习里打开的单题详情页 */
@@ -45,7 +44,12 @@ const filteredMistakes = computed(() =>
     : props.mistakes.filter((m) => m.chapter === chapterFilter.value),
 );
 
-const total = computed(() => filteredMistakes.value.length);
+/** 已掌握的题归归档，随机复习只抽还在巩固的题 */
+const reviewMistakes = computed(() =>
+  filteredMistakes.value.filter((m) => !m.understood),
+);
+
+const total = computed(() => reviewMistakes.value.length);
 
 /** 当前科目 / 章节里已归档（点过「我明白啦」）的数量，与归档页一致 */
 const mastered = computed(
@@ -94,25 +98,29 @@ const viewStats = computed<SubjectStat>(() => {
 });
 
 const current = computed<Mistake | undefined>(() => {
-  const i = order.value[index.value] ?? index.value;
-  return filteredMistakes.value[i];
+  const id = order.value[index.value];
+  return reviewMistakes.value.find((m) => m.id === id);
 });
 
-const image = computed(() =>
-  current.value ? questionImage(current.value) : "",
-);
-
-const reviewEmptyText = computed(() =>
-  chapterFilter.value === "全部"
-    ? "这个科目还没有错题可以复习。"
-    : `「${chapterFilter.value}」还没有错题可以复习。`,
-);
+const reviewEmptyText = computed(() => {
+  const scope =
+    chapterFilter.value === "全部"
+      ? "这个科目"
+      : `「${chapterFilter.value}」`;
+  if (
+    filteredMistakes.value.length > 0 &&
+    reviewMistakes.value.length === 0
+  ) {
+    return `${scope}的错题都掌握啦，去归档里回看吧。`;
+  }
+  return `${scope}还没有错题可以复习。`;
+});
 
 const todayIndex = (new Date().getDay() + 6) % 7;
 const weekMax = computed(() => Math.max(1, ...viewStats.value.weekly));
 
 function shuffle() {
-  const next = filteredMistakes.value.map((_, i) => i);
+  const next = reviewMistakes.value.map((m) => m.id);
   for (let i = next.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [next[i], next[j]] = [next[j], next[i]];
@@ -121,6 +129,19 @@ function shuffle() {
   index.value = 0;
   dir.value = 1;
 }
+
+/** 题目掌握 / 新录入后，重新同步复习列表，留在当前顺序的下一条 */
+watch(
+  () => reviewMistakes.value.map((m) => m.id).join("|"),
+  () => {
+    const ids = reviewMistakes.value.map((m) => m.id);
+    order.value = order.value.filter((id) => ids.includes(id));
+    for (const id of ids) {
+      if (!order.value.includes(id)) order.value.push(id);
+    }
+    if (index.value >= order.value.length) index.value = 0;
+  },
+);
 
 function go(step: 1 | -1) {
   if (total.value <= 1) return;
@@ -148,6 +169,17 @@ function onPanelClose() {
     return;
   }
   emit("close");
+}
+
+/** 在详情里点「我明白啦」后，稍等片刻回到重新加载后的复习列表 */
+let closeDetailTimer: number | undefined;
+
+function onDetailUnderstood(id: string) {
+  markUnderstood(id);
+  window.clearTimeout(closeDetailTimer);
+  closeDetailTimer = window.setTimeout(() => {
+    if (selected.value?.id === id) selected.value = null;
+  }, 450);
 }
 
 /** 点统计卡跳到错题本 / 归档，带上当前科目、章节和今日条件 */
@@ -207,7 +239,10 @@ watch(
   },
 );
 
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  window.clearTimeout(closeDetailTimer);
+});
 </script>
 
 <template>
@@ -241,7 +276,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         :understood="selected.understood"
         :level="progressOf(selected)"
         @save="updateMistakeSummary(selected.id, $event)"
-        @understood="markUnderstood(selected.id)"
+        @understood="onDetailUnderstood(selected.id)"
       />
 
       <div v-else key="analysis" class="analysis-page">
@@ -311,75 +346,75 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <!-- 随机复习 -->
         <section class="review">
           <div class="section-head">
-            <h4>随机复习</h4>
-            <button type="button" class="shuffle" title="换一批" @click="reshuffle">
-              🎲 换一套
-            </button>
+            <h4>
+              随机复习
+              <span v-if="current" class="counter">{{ index + 1 }} / {{ total }}</span>
+            </h4>
+            <div class="review-tools">
+              <button
+                type="button"
+                class="nav prev"
+                title="上一道"
+                :disabled="total <= 1"
+                @click="go(-1)"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                class="nav next"
+                title="下一道"
+                :disabled="total <= 1"
+                @click="go(1)"
+              >
+                ›
+              </button>
+              <button type="button" class="shuffle" title="换一批" @click="reshuffle">
+                🎲 换一套
+              </button>
+            </div>
           </div>
 
           <div v-if="!current" class="review-empty">{{ reviewEmptyText }}</div>
 
           <div v-else class="review-card">
-            <button
-              type="button"
-              class="nav prev"
-              title="上一道"
-              :disabled="total <= 1"
-              @click="go(-1)"
-            >
-              ‹
-            </button>
-
             <Transition :name="dir === 1 ? 'slide-next' : 'slide-prev'" mode="out-in">
-              <div :key="current.id" class="review-body">
+              <article
+                :key="current.id"
+                class="review-body"
+                role="button"
+                tabindex="0"
+                :aria-label="`查看「${current.topic}」详情`"
+                @click="openDetail(current)"
+                @keydown.enter.prevent="openDetail(current)"
+                @keydown.space.prevent="openDetail(current)"
+              >
                 <div class="review-meta">
                   <div class="review-tags">
                     <span class="chapter">{{ current.chapter }}</span>
                     <span class="topic">{{ current.topic }}</span>
-                    <ProgressBadge :level="progressOf(current)" />
+                    <span class="date">{{ formatMistakeDate(current.createdAt) }}</span>
                   </div>
-                  <span class="counter">{{ index + 1 }} / {{ total }}</span>
+                  <ProgressBadge :level="progressOf(current)" />
                 </div>
 
-                <div
-                  class="review-open"
-                  role="button"
-                  tabindex="0"
-                  title="查看题目详情"
-                  @click="openDetail(current)"
-                  @keydown.enter.prevent="openDetail(current)"
-                  @keydown.space.prevent="openDetail(current)"
-                >
-                  <p class="question">{{ current.stem }}</p>
+                <p class="question">{{ current.stem }}</p>
 
-                  <figure class="shot">
-                    <img :src="image" alt="题目图片" draggable="false" />
-                  </figure>
+                <MistakeAnswers :mistake="current" compact />
 
-                  <MistakeAnswers :mistake="current" />
+                <div class="summary-wrap" @click.stop>
+                  <MistakeSummary
+                    :key="current.id"
+                    :items="current.summary"
+                    :created-at="current.createdAt"
+                    :updated-at="current.summaryUpdatedAt"
+                    :understood="current.understood"
+                    @save="updateMistakeSummary(current.id, $event)"
+                    @understood="markUnderstood(current.id)"
+                  />
                 </div>
-
-                <MistakeSummary
-                  :key="current.id"
-                  :items="current.summary"
-                  :created-at="current.createdAt"
-                  :updated-at="current.summaryUpdatedAt"
-                  :understood="current.understood"
-                  @save="updateMistakeSummary(current.id, $event)"
-                  @understood="markUnderstood(current.id)"
-                />
-              </div>
+              </article>
             </Transition>
-
-            <button
-              type="button"
-              class="nav next"
-              title="下一道"
-              :disabled="total <= 1"
-              @click="go(1)"
-            >
-              ›
-            </button>
           </div>
         </section>
       </div>
@@ -638,31 +673,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   transform: scale(0.95);
 }
 
+.review-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
 .review-card {
-  position: relative;
   margin-top: 9px;
-  padding: 0 26px;
-}
-
-.review-open {
-  margin: 0 -2px;
-  padding: 2px;
-  border-radius: 10px;
-  outline: none;
-  cursor: pointer;
-  transition: background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.review-open:hover {
-  background: rgba(74, 108, 247, 0.035);
-}
-
-.review-open:hover .question {
-  color: #3b5bee;
-}
-
-.review-open:focus-visible {
-  box-shadow: 0 0 0 2px rgba(74, 108, 247, 0.28);
 }
 
 .review-body {
@@ -671,20 +690,37 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   background: #fff;
   border: 1px solid rgba(43, 50, 66, 0.08);
   box-shadow: 0 2px 8px rgba(23, 32, 52, 0.05);
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+
+.review-body:hover {
+  border-color: rgba(74, 108, 247, 0.28);
+  box-shadow: 0 8px 20px rgba(23, 32, 52, 0.1);
+  transform: translateY(-1px);
+}
+
+.review-body:focus-visible {
+  outline: 2px solid rgba(74, 108, 247, 0.55);
+  outline-offset: 2px;
 }
 
 .review-meta {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
 
 .review-tags {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -698,48 +734,49 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .chapter {
-  padding: 2px 8px;
+  flex: none;
+  padding: 2px 7px;
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: #4a5266;
   background: rgba(43, 50, 66, 0.07);
 }
 
-.counter {
+.date {
+  flex: none;
   font-size: 10.5px;
   color: #a3aab9;
 }
 
+.counter {
+  margin-left: 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #a3aab9;
+}
+
 .question {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   margin: 9px 0 10px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 550;
   line-height: 1.7;
-  color: #2b3242;
+  color: #3c4459;
+  word-break: break-word;
+  transition: color 0.15s ease;
 }
 
-.shot {
-  margin: 0 0 11px;
-  overflow: hidden;
-  border-radius: 10px;
-  border: 1px solid rgba(43, 50, 66, 0.08);
-  background: #fffdf7;
-}
-
-.shot img {
-  display: block;
-  width: 100%;
-  height: auto;
-  user-select: none;
+.review-body:hover .question {
+  color: #3b5bee;
 }
 
 .nav {
-  position: absolute;
-  top: 50%;
-  z-index: 2;
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
   padding-bottom: 2px;
@@ -747,11 +784,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   border-radius: 50%;
   background: #fff;
   color: #4a5266;
-  font-size: 17px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
-  transform: translateY(-50%);
-  box-shadow: 0 4px 12px rgba(23, 32, 52, 0.14);
+  box-shadow: 0 2px 6px rgba(23, 32, 52, 0.1);
   transition: background 0.15s ease, transform 0.15s ease, color 0.15s ease;
 }
 
@@ -761,20 +797,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .nav:active:not(:disabled) {
-  transform: translateY(-50%) scale(0.92);
+  transform: scale(0.92);
 }
 
 .nav:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.nav.prev {
-  left: 0;
-}
-
-.nav.next {
-  right: 0;
 }
 
 .review-empty {

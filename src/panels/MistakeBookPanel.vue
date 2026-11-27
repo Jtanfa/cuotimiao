@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
@@ -43,9 +43,14 @@ const chapterError = ref("");
 
 const chapters = computed(() => chaptersOf(props.subject));
 
+/** 已掌握的题只归归档，错题本只留还在巩固的题 */
+const activeMistakes = computed(() =>
+  props.mistakes.filter((m) => !m.understood),
+);
+
 /** 面板内按「录入时间」筛选 */
 const timeFiltered = computed(() =>
-  props.mistakes.filter((m) =>
+  activeMistakes.value.filter((m) =>
     inDateRange(m.createdAt, rangeStart.value, rangeEnd.value),
   ),
 );
@@ -78,8 +83,21 @@ const subtitle = computed(() => {
   return rangeText.value ? `${scope} · ${rangeText.value}` : `${scope} · 按章节整理`;
 });
 
+/** 当前章节里的题是不是已经全部掌握（章节本身没有题时不算） */
+const chapterMastered = computed(() => {
+  if (chapterFilter.value === "全部") return false;
+  const list = props.mistakes.filter(
+    (m) => m.chapter === chapterFilter.value,
+  );
+  return list.length > 0 && list.every((m) => m.understood);
+});
+
 const emptyTitle = computed(() => {
   if (props.mistakes.length === 0) return "这个科目还没有错题";
+  if (chapterMastered.value) {
+    return `「${chapterFilter.value}」的错题都掌握啦`;
+  }
+  if (activeMistakes.value.length === 0) return "这个科目的错题都掌握啦";
   if (rangeText.value) {
     return chapterFilter.value === "全部"
       ? "这段时间还没有错题"
@@ -91,6 +109,9 @@ const emptyTitle = computed(() => {
 const emptySub = computed(() => {
   if (props.mistakes.length === 0) {
     return "把题目图片拖到喵身上，就能录进来啦。";
+  }
+  if (chapterMastered.value || activeMistakes.value.length === 0) {
+    return "已掌握的题目都在「归档」里，可以随时回去看看。";
   }
   if (rangeText.value) {
     return "换个时间范围看看，或清空日期筛选。";
@@ -119,6 +140,19 @@ function onCardKeydown(e: KeyboardEvent, m: Mistake) {
 function selectChapter(name: string) {
   chapterFilter.value = name;
 }
+
+/** 点「我明白啦」后题目会离开错题本，稍等片刻自动回到重新加载后的列表 */
+let closeDetailTimer: number | undefined;
+
+function onDetailUnderstood(id: string) {
+  markUnderstood(id);
+  window.clearTimeout(closeDetailTimer);
+  closeDetailTimer = window.setTimeout(() => {
+    if (selected.value?.id === id) selected.value = null;
+  }, 450);
+}
+
+onBeforeUnmount(() => window.clearTimeout(closeDetailTimer));
 
 function chooseSubject(id: Subject) {
   if (id === props.subject) return;
@@ -213,7 +247,7 @@ watch(
         :understood="selected.understood"
         :level="progressOf(selected)"
         @save="updateMistakeSummary(selected.id, $event)"
-        @understood="markUnderstood(selected.id)"
+        @understood="onDetailUnderstood(selected.id)"
       />
 
       <div v-else key="list" class="page-list">
