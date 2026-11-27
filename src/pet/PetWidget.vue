@@ -201,7 +201,12 @@ onBeforeUnmount(() => {
     @drop.prevent.stop="onDrop"
   >
     <div class="pet-bubble">
-      <PetBubble :text="bubble" />
+      <div v-if="processing" class="processing-bubble">
+        <i class="busy-spin" />
+        <span>题目处理中</span>
+        <i class="tail" />
+      </div>
+      <PetBubble v-else :text="bubble" />
     </div>
 
     <div class="pet-body">
@@ -209,13 +214,6 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="pet-shadow" />
-
-    <Transition name="busy">
-      <div v-if="processing" class="busy-badge">
-        <i class="busy-spin" />
-        题目处理中
-      </div>
-    </Transition>
 
     <Transition name="menu">
       <div v-if="menuVisible" class="pet-menu-wrap">
@@ -290,44 +288,46 @@ onBeforeUnmount(() => {
   opacity: 0.6;
 }
 
-/* 题目处理中：锁定新提交 */
-.busy-badge {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  z-index: 6;
-  display: flex;
+/* 题目处理中：贴着角色头顶的气泡 */
+.processing-bubble {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(245, 158, 11, 0.32);
-  box-shadow: 0 6px 18px rgba(23, 32, 52, 0.12);
-  font-size: 11px;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  box-shadow:
+    0 8px 24px rgba(31, 41, 55, 0.14),
+    0 1px 2px rgba(31, 41, 55, 0.08);
+  font-size: 13px;
   font-weight: 550;
   color: #b7791f;
+  white-space: nowrap;
   pointer-events: none;
 }
 
+.processing-bubble .tail {
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.96);
+  transform: rotate(45deg);
+  box-shadow: 3px 3px 6px rgba(31, 41, 55, 0.08);
+}
+
 .busy-spin {
-  width: 11px;
-  height: 11px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  border: 1.5px solid rgba(245, 158, 11, 0.25);
+  border: 1.6px solid rgba(245, 158, 11, 0.25);
   border-top-color: #f59e0b;
   animation: busy-spin 0.8s linear infinite;
-}
-
-.busy-enter-active,
-.busy-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.busy-enter-from,
-.busy-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 
 @keyframes busy-spin {
