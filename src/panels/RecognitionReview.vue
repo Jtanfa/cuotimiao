@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { RecognitionResult } from "../data/recognition";
-import { optionKey, optionLetter, type QuestionType } from "../data/question";
+import { optionKeys, optionLetter, toggleOptionKey, type QuestionType } from "../data/question";
 
 const props = withDefaults(
   defineProps<{
@@ -60,17 +60,32 @@ function fill() {
   form.correctAnswer = sample.correctAnswer;
 
   if (sample.type === "choice") {
-    // 选项答案统一归一成字母，方便在确认页直接点选
-    form.myAnswer = optionKey(sample.myAnswer, sample.options) ?? "";
-    form.correctAnswer = optionKey(sample.correctAnswer, sample.options) ?? "";
+    // 选项答案统一归一成字母，多选保留多个字母，方便在确认页直接点选
+    form.myAnswer = optionKeys(sample.myAnswer, sample.options).join("");
+    form.correctAnswer = optionKeys(
+      sample.correctAnswer,
+      sample.options,
+    ).join("");
   }
 }
 
 function pickAnswer(kind: "mine" | "correct", index: number) {
   const key = optionLetter(index);
-  if (kind === "mine") form.myAnswer = key;
-  else form.correctAnswer = key;
+  if (kind === "mine") {
+    form.myAnswer = toggleOptionKey(form.myAnswer, key, form.options);
+  } else {
+    form.correctAnswer = toggleOptionKey(
+      form.correctAnswer,
+      key,
+      form.options,
+    );
+  }
 }
+
+const myKeys = computed(() => optionKeys(form.myAnswer, form.options));
+const correctKeys = computed(() =>
+  optionKeys(form.correctAnswer, form.options),
+);
 
 /** 手动录入时可在简答题 / 选择题之间切换 */
 function switchType(next: QuestionType) {
@@ -180,7 +195,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                   manual
                     ? "手动录入不会经过识别，填好内容点「确定」就会加入错题本。"
                     : isChoice
-                      ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案。"
+                      ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案；多选题可以点多个字母。"
                       : "当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。"
                 }}
               </p>
@@ -243,7 +258,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                     :key="i"
                     type="button"
                     class="choice-chip wrong"
-                    :class="{ on: form.myAnswer === optionLetter(i) }"
+                    :class="{ on: myKeys.includes(optionLetter(i)) }"
                     @click="pickAnswer('mine', i)"
                   >
                     {{ optionLetter(i) }}
@@ -259,7 +274,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                     :key="i"
                     type="button"
                     class="choice-chip right"
-                    :class="{ on: form.correctAnswer === optionLetter(i) }"
+                    :class="{ on: correctKeys.includes(optionLetter(i)) }"
                     @click="pickAnswer('correct', i)"
                   >
                     {{ optionLetter(i) }}
@@ -267,6 +282,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 </div>
               </div>
             </div>
+
+            <p class="choice-hint">
+              多选题可以连续点选多个字母，再点一次即可取消。
+            </p>
           </template>
 
           <template v-else>
@@ -645,6 +664,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 .choice-answers + .field {
   margin-top: 12px;
+}
+
+.choice-hint {
+  margin: 7px 1px 0;
+  font-size: 10px;
+  color: #a3aab9;
 }
 
 .choice-field .label {

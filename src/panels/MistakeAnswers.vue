@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { Mistake } from "../data/mock";
-import { optionKey, optionLetter } from "../data/question";
+import { optionKeys, optionLetter } from "../data/question";
 
 const props = withDefaults(
   defineProps<{
@@ -21,33 +21,57 @@ const options = computed(() => props.mistake.options ?? []);
 const isChoice = computed(
   () => props.mistake.type === "choice" && options.value.length >= 2,
 );
-const myKey = computed(() => optionKey(props.mistake.myAnswer, options.value));
-const correctKey = computed(() =>
-  optionKey(props.mistake.correctAnswer, options.value),
+const myKeys = computed(() =>
+  optionKeys(props.mistake.myAnswer, options.value),
+);
+const correctKeys = computed(() =>
+  optionKeys(props.mistake.correctAnswer, options.value),
+);
+/** 有一边是多选时，用蓝 / 红 / 绿区分选对、选错和未选中的正确项 */
+const multi = computed(
+  () => myKeys.value.length > 1 || correctKeys.value.length > 1,
 );
 
 function keyOf(index: number) {
   return optionLetter(index);
 }
+
+const isMine = (index: number) => myKeys.value.includes(keyOf(index));
+const isCorrect = (index: number) => correctKeys.value.includes(keyOf(index));
+const isOverlap = (index: number) =>
+  multi.value && isMine(index) && isCorrect(index);
+const isMineOnly = (index: number) => isMine(index) && !isCorrect(index);
+const isCorrectOnly = (index: number) => isCorrect(index) && !isMine(index);
+const isBothSingle = (index: number) =>
+  !multi.value && isMine(index) && isCorrect(index);
 </script>
 
 <template>
-  <div v-if="isChoice" class="options" :class="{ compact }">
+  <div v-if="isChoice" class="options" :class="{ compact, multi }">
+    <div v-if="multi && !compact" class="legend">
+      <span class="legend-item"><i class="dot overlap-dot" />选对</span>
+      <span class="legend-item"><i class="dot mine-dot" />选错</span>
+      <span class="legend-item"><i class="dot correct-dot" />正确答案</span>
+    </div>
     <div
       v-for="(option, i) in options"
       :key="i"
       class="option"
       :class="{
-        mine: keyOf(i) === myKey,
-        correct: keyOf(i) === correctKey,
+        overlap: isOverlap(i),
+        mine: isMineOnly(i),
+        correct: isCorrectOnly(i) || isBothSingle(i),
       }"
     >
       <span class="option-key">{{ keyOf(i) }}</span>
       <span class="option-text">{{ option }}</span>
-      <span v-if="keyOf(i) === myKey" class="option-tag mine-tag">我的选择</span>
-      <span v-if="keyOf(i) === correctKey" class="option-tag correct-tag">
-        正确答案
-      </span>
+      <span v-if="isOverlap(i)" class="option-tag overlap-tag">选对</span>
+      <template v-else>
+        <span v-if="isMine(i)" class="option-tag mine-tag">我的选择</span>
+        <span v-if="isCorrect(i)" class="option-tag correct-tag">
+          正确答案
+        </span>
+      </template>
     </div>
   </div>
 
@@ -123,6 +147,51 @@ function keyOf(index: number) {
   color: #199a58;
 }
 
+/* 多选时：既选中又正确 —— 蓝色 */
+.option.overlap {
+  border-color: rgba(74, 108, 247, 0.24);
+  background: rgba(74, 108, 247, 0.07);
+}
+
+.option.overlap .option-key {
+  background: rgba(74, 108, 247, 0.16);
+  color: #3b5bee;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 1px;
+  padding: 0 2px;
+  font-size: 9.5px;
+  color: #8b93a7;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.overlap-dot {
+  background: #6d8cfb;
+}
+
+.mine-dot {
+  background: #ef6b6b;
+}
+
+.correct-dot {
+  background: #38b97b;
+}
+
 .option-tag {
   flex: none;
   padding: 1px 5px;
@@ -140,6 +209,11 @@ function keyOf(index: number) {
 .correct-tag {
   color: #199a58;
   background: rgba(34, 197, 94, 0.12);
+}
+
+.overlap-tag {
+  color: #3b5bee;
+  background: rgba(74, 108, 247, 0.12);
 }
 
 .compact .option {

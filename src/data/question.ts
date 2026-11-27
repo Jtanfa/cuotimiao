@@ -56,19 +56,45 @@ export function detectQuestion(stem: string): QuestionShape {
 }
 
 /**
- * 把「我的答案 / 正确答案」归一成选项字母。
- * 支持 `B`、`B.`、`B（...）`、`选 B` 以及直接填写选项原文。
+ * 把「我的答案 / 正确答案」归一成选项字母数组，支持多选题。
+ * `AC`、`A、C`、`A, C`、`选 A 和 C` 都会解析成 `["A", "C"]`；
+ * 直接填写选项原文时，返回该选项对应的字母。
  */
-export function optionKey(answer: string, options: string[]): string | null {
+export function optionKeys(answer: string, options: string[]): string[] {
   const text = (answer ?? "").trim();
-  if (!text || options.length === 0) return null;
+  if (!text || options.length === 0) return [];
 
   const exact = options.findIndex((option) => option.trim() === text);
-  if (exact >= 0) return optionLetter(exact);
+  if (exact >= 0) return [optionLetter(exact)];
 
-  const match = text.match(/^(?:选\s*)?([A-H])(?:\s*[.．、)）(（:：]|\s|$)/i);
-  if (!match) return null;
+  // 只取开头连续的大写选项字母，避免把答案说明里的普通单词误判成选项
+  const match = text.match(
+    /^(?:(?:我的答案|正确答案|答案|我选|选)\s*[:：]?\s*)?([A-H](?:[\s,，、/和及]*[A-H])*)/,
+  );
+  if (!match) return [];
 
-  const index = OPTION_LETTERS.indexOf(match[1].toUpperCase());
-  return index >= 0 && index < options.length ? optionLetter(index) : null;
+  const keys: string[] = [];
+  for (const letter of match[1]) {
+    const index = OPTION_LETTERS.indexOf(letter);
+    if (index < 0 || index >= options.length) continue;
+    if (!keys.includes(letter)) keys.push(letter);
+  }
+  return keys.sort(
+    (a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b),
+  );
+}
+
+/** 点选 / 取消一个选项字母，返回排好序的答案串（如 `AC`） */
+export function toggleOptionKey(
+  answer: string,
+  key: string,
+  options: string[],
+): string {
+  const keys = optionKeys(answer, options);
+  const next = keys.includes(key)
+    ? keys.filter((k) => k !== key)
+    : [...keys, key];
+  return next
+    .sort((a, b) => OPTION_LETTERS.indexOf(a) - OPTION_LETTERS.indexOf(b))
+    .join("");
 }

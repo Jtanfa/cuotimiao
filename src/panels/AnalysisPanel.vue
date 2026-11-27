@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
+import MistakeDetail from "./MistakeDetail.vue";
 import { chaptersOf, markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
 import { nowLocalIso } from "../data/time";
 import {
@@ -33,6 +34,8 @@ const index = ref(0);
 const order = ref<number[]>([]);
 const dir = ref<1 | -1>(1);
 const chapterFilter = ref("全部");
+/** 随机复习里打开的单题详情页 */
+const selected = ref<Mistake | null>(null);
 
 const chapters = computed(() => chaptersOf(props.subject));
 
@@ -129,6 +132,24 @@ function reshuffle() {
   shuffle();
 }
 
+/** 打开随机复习里的单题详情；关闭详情只回到复习卡片 */
+function openDetail(m: Mistake) {
+  selected.value = m;
+  void nextTick(() => {
+    document
+      .querySelector(".float-panel .body")
+      ?.scrollTo({ top: 0, behavior: "auto" });
+  });
+}
+
+function onPanelClose() {
+  if (selected.value) {
+    selected.value = null;
+    return;
+  }
+  emit("close");
+}
+
 /** 点统计卡跳到错题本 / 归档，带上当前科目、章节和今日条件 */
 function jump(target: "book" | "archive", today: boolean) {
   emit("jump", {
@@ -139,6 +160,7 @@ function jump(target: "book" | "archive", today: boolean) {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (selected.value) return;
   const target = e.target as HTMLElement | null;
   // 正在编辑摘要（输入框里用方向键移动光标）时不要切换卡片
   if (
@@ -165,6 +187,7 @@ watch(
   () => props.subject,
   () => {
     chapterFilter.value = "全部";
+    selected.value = null;
   },
   { flush: "sync" },
 );
@@ -175,8 +198,10 @@ watch(
     if (open) {
       // 每次从桌宠菜单进入都从「全部章节」开始
       chapterFilter.value = "全部";
+      selected.value = null;
       window.addEventListener("keydown", onKeydown);
     } else {
+      selected.value = null;
       window.removeEventListener("keydown", onKeydown);
     }
   },
@@ -195,10 +220,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     tone="amber"
     :width="440"
     :height="700"
-    @close="emit('close')"
+    :headless="!!selected"
+    @close="onPanelClose"
   >
     <template #actions>
-      <label class="chapter-select-wrap">
+      <label v-if="!selected" class="chapter-select-wrap">
         <select v-model="chapterFilter" class="chapter-select" title="切换章节">
           <option value="全部">全部章节</option>
           <option v-for="c in chapters" :key="c" :value="c">{{ c }}</option>
@@ -207,133 +233,157 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       </label>
     </template>
 
-    <!-- 数字概览：点击后可跳到对应的错题列表 -->
-    <div class="stats">
-      <button
-        type="button"
-        class="stat today"
-        title="查看今天录入的错题"
-        @click="jump('book', true)"
-      >
-        <span class="stat-label">今日新增</span>
-        <div class="stat-value">
-          <b>{{ viewStats.todayNew }}</b><em>道</em>
-        </div>
-      </button>
-      <button
-        type="button"
-        class="stat total"
-        title="查看这个科目 / 章节的全部错题"
-        @click="jump('book', false)"
-      >
-        <span class="stat-label">历史问题数</span>
-        <div class="stat-value">
-          <b>{{ viewStats.total }}</b><em>道</em>
-        </div>
-      </button>
-      <button
-        type="button"
-        class="stat week"
-        title="查看这个科目 / 章节的已掌握归档"
-        @click="jump('archive', false)"
-      >
-        <span class="stat-label">已掌握</span>
-        <div class="stat-value">
-          <b>{{ mastered }}</b><em>道</em>
-        </div>
-      </button>
-    </div>
+    <Transition name="panel-page" mode="out-in">
+      <MistakeDetail
+        v-if="selected"
+        :key="`detail-${selected.id}`"
+        :mistake="selected"
+        :understood="selected.understood"
+        :level="progressOf(selected)"
+        @save="updateMistakeSummary(selected.id, $event)"
+        @understood="markUnderstood(selected.id)"
+      />
 
-    <!-- 周报 -->
-    <section class="week-card">
-      <div class="section-head">
-        <h4>近 7 天复习</h4>
-        <span>共 {{ viewStats.weekly.reduce((a, b) => a + b, 0) }} 次</span>
-      </div>
-      <div class="chart">
-        <div
-          v-for="(v, i) in viewStats.weekly"
-          :key="i"
-          class="bar-col"
-          :class="{ today: i === todayIndex }"
-        >
-          <span class="bar-count">{{ v }}</span>
-          <div class="bar-track">
-            <div
-              class="bar"
-              :style="{ height: `${Math.max(6, (v / weekMax) * 100)}%` }"
-            />
-          </div>
-          <span class="bar-day">{{ WEEK_LABELS[i] }}</span>
-        </div>
-      </div>
-      <p class="note">{{ viewStats.note }}</p>
-    </section>
-
-    <!-- 随机复习 -->
-    <section class="review">
-      <div class="section-head">
-        <h4>随机复习</h4>
-        <button type="button" class="shuffle" title="换一批" @click="reshuffle">
-          🎲 换一套
-        </button>
-      </div>
-
-      <div v-if="!current" class="review-empty">{{ reviewEmptyText }}</div>
-
-      <div v-else class="review-card">
-        <button
-          type="button"
-          class="nav prev"
-          title="上一道"
-          :disabled="total <= 1"
-          @click="go(-1)"
-        >
-          ‹
-        </button>
-
-        <Transition :name="dir === 1 ? 'slide-next' : 'slide-prev'" mode="out-in">
-          <div :key="current.id" class="review-body">
-            <div class="review-meta">
-              <div class="review-tags">
-                <span class="chapter">{{ current.chapter }}</span>
-                <span class="topic">{{ current.topic }}</span>
-                <ProgressBadge :level="progressOf(current)" />
-              </div>
-              <span class="counter">{{ index + 1 }} / {{ total }}</span>
+      <div v-else key="analysis" class="analysis-page">
+        <!-- 数字概览：点击后可跳到对应的错题列表 -->
+        <div class="stats">
+          <button
+            type="button"
+            class="stat today"
+            title="查看今天录入的错题"
+            @click="jump('book', true)"
+          >
+            <span class="stat-label">今日新增</span>
+            <div class="stat-value">
+              <b>{{ viewStats.todayNew }}</b><em>道</em>
             </div>
+          </button>
+          <button
+            type="button"
+            class="stat total"
+            title="查看这个科目 / 章节的全部错题"
+            @click="jump('book', false)"
+          >
+            <span class="stat-label">历史问题数</span>
+            <div class="stat-value">
+              <b>{{ viewStats.total }}</b><em>道</em>
+            </div>
+          </button>
+          <button
+            type="button"
+            class="stat week"
+            title="查看这个科目 / 章节的已掌握归档"
+            @click="jump('archive', false)"
+          >
+            <span class="stat-label">已掌握</span>
+            <div class="stat-value">
+              <b>{{ mastered }}</b><em>道</em>
+            </div>
+          </button>
+        </div>
 
-            <p class="question">{{ current.stem }}</p>
-
-            <figure class="shot">
-              <img :src="image" alt="题目图片" draggable="false" />
-            </figure>
-
-            <MistakeAnswers :mistake="current" />
-
-            <MistakeSummary
-              :key="current.id"
-              :items="current.summary"
-              :created-at="current.createdAt"
-              :updated-at="current.summaryUpdatedAt"
-              :understood="current.understood"
-              @save="updateMistakeSummary(current.id, $event)"
-              @understood="markUnderstood(current.id)"
-            />
+        <!-- 周报 -->
+        <section class="week-card">
+          <div class="section-head">
+            <h4>近 7 天复习</h4>
+            <span>共 {{ viewStats.weekly.reduce((a, b) => a + b, 0) }} 次</span>
           </div>
-        </Transition>
+          <div class="chart">
+            <div
+              v-for="(v, i) in viewStats.weekly"
+              :key="i"
+              class="bar-col"
+              :class="{ today: i === todayIndex }"
+            >
+              <span class="bar-count">{{ v }}</span>
+              <div class="bar-track">
+                <div
+                  class="bar"
+                  :style="{ height: `${Math.max(6, (v / weekMax) * 100)}%` }"
+                />
+              </div>
+              <span class="bar-day">{{ WEEK_LABELS[i] }}</span>
+            </div>
+          </div>
+          <p class="note">{{ viewStats.note }}</p>
+        </section>
 
-        <button
-          type="button"
-          class="nav next"
-          title="下一道"
-          :disabled="total <= 1"
-          @click="go(1)"
-        >
-          ›
-        </button>
+        <!-- 随机复习 -->
+        <section class="review">
+          <div class="section-head">
+            <h4>随机复习</h4>
+            <button type="button" class="shuffle" title="换一批" @click="reshuffle">
+              🎲 换一套
+            </button>
+          </div>
+
+          <div v-if="!current" class="review-empty">{{ reviewEmptyText }}</div>
+
+          <div v-else class="review-card">
+            <button
+              type="button"
+              class="nav prev"
+              title="上一道"
+              :disabled="total <= 1"
+              @click="go(-1)"
+            >
+              ‹
+            </button>
+
+            <Transition :name="dir === 1 ? 'slide-next' : 'slide-prev'" mode="out-in">
+              <div :key="current.id" class="review-body">
+                <div class="review-meta">
+                  <div class="review-tags">
+                    <span class="chapter">{{ current.chapter }}</span>
+                    <span class="topic">{{ current.topic }}</span>
+                    <ProgressBadge :level="progressOf(current)" />
+                  </div>
+                  <span class="counter">{{ index + 1 }} / {{ total }}</span>
+                </div>
+
+                <div
+                  class="review-open"
+                  role="button"
+                  tabindex="0"
+                  title="查看题目详情"
+                  @click="openDetail(current)"
+                  @keydown.enter.prevent="openDetail(current)"
+                  @keydown.space.prevent="openDetail(current)"
+                >
+                  <p class="question">{{ current.stem }}</p>
+
+                  <figure class="shot">
+                    <img :src="image" alt="题目图片" draggable="false" />
+                  </figure>
+
+                  <MistakeAnswers :mistake="current" />
+                </div>
+
+                <MistakeSummary
+                  :key="current.id"
+                  :items="current.summary"
+                  :created-at="current.createdAt"
+                  :updated-at="current.summaryUpdatedAt"
+                  :understood="current.understood"
+                  @save="updateMistakeSummary(current.id, $event)"
+                  @understood="markUnderstood(current.id)"
+                />
+              </div>
+            </Transition>
+
+            <button
+              type="button"
+              class="nav next"
+              title="下一道"
+              :disabled="total <= 1"
+              @click="go(1)"
+            >
+              ›
+            </button>
+          </div>
+        </section>
       </div>
-    </section>
+    </Transition>
   </FloatingPanel>
 </template>
 
@@ -594,6 +644,27 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   padding: 0 26px;
 }
 
+.review-open {
+  margin: 0 -2px;
+  padding: 2px;
+  border-radius: 10px;
+  outline: none;
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.review-open:hover {
+  background: rgba(74, 108, 247, 0.035);
+}
+
+.review-open:hover .question {
+  color: #3b5bee;
+}
+
+.review-open:focus-visible {
+  box-shadow: 0 0 0 2px rgba(74, 108, 247, 0.28);
+}
+
 .review-body {
   padding: 12px 13px;
   border-radius: 14px;
@@ -742,5 +813,23 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 .slide-prev-leave-to {
   opacity: 0;
   transform: translateX(18px);
+}
+
+/* 分析页 ↔ 题目详情 */
+.panel-page-enter-active,
+.panel-page-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s ease;
+}
+
+.panel-page-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.panel-page-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
 }
 </style>
