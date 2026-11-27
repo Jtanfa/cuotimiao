@@ -21,12 +21,27 @@ export interface Mistake {
   myAnswer: string;
   correctAnswer: string;
   summary: string[];
-  mastery: 1 | 2 | 3;
-  date: string;
+  /** 是否点击过「我明白啦」 */
+  understood: boolean;
+  /** 录入时间（本地 ISO 字符串） */
+  createdAt: string;
+  /** 摘要最后一次手动更新时间 */
+  summaryUpdatedAt?: string;
 }
 
 export const MISTAKES: Record<Subject, Mistake[]> = {
   数学: [
+    {
+      id: "m-math-new",
+      subject: "数学",
+      topic: "三角函数 · 辅助角公式",
+      stem: "把 f(x)=sin x + √3·cos x 化成 A·sin(x+φ) 的形式，并求最大值。",
+      myAnswer: "最大值 1（把两个系数直接相加了）",
+      correctAnswer: "f(x)=2sin(x+π/3)，最大值 2",
+      summary: [],
+      understood: false,
+      createdAt: "2026-11-27T09:20:00",
+    },
     {
       id: "m-math-1",
       subject: "数学",
@@ -38,8 +53,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "闭区间最值要比较「端点值 + 极值点」，只代端点会漏掉内部极值。",
         "先求 f'(x)=3x²-12，令其为 0 得 x=±2，再逐个代入。",
       ],
-      mastery: 1,
-      date: "2026-11-26",
+      understood: false,
+      createdAt: "2026-11-26T20:14:00",
     },
     {
       id: "m-math-2",
@@ -53,8 +68,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "含参讨论第一步永远是定义域，ln x 要求 x>0。",
         "按 a≤0、a>0 分类，临界点 1/a 是否落在定义域内要判断。",
       ],
-      mastery: 2,
-      date: "2026-11-25",
+      understood: false,
+      createdAt: "2026-11-25T19:38:00",
     },
     {
       id: "m-math-3",
@@ -67,8 +82,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "一阶等价无穷小会把分子直接消成 0，需要展开到三阶。",
         "分子出现「相减」时，先看最低阶是否抵消，再决定展开阶数。",
       ],
-      mastery: 1,
-      date: "2026-11-24",
+      understood: false,
+      createdAt: "2026-11-24T21:05:00",
     },
     {
       id: "m-math-4",
@@ -81,8 +96,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "错位相减后，最后一项的指数是 n+1，不是 n。",
         "做完代 n=1 验算：S₁=2，公式必须也等于 2。",
       ],
-      mastery: 3,
-      date: "2026-11-22",
+      understood: true,
+      createdAt: "2026-11-22T16:22:00",
     },
   ],
   语文: [
@@ -97,8 +112,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "名词后面直接带宾语或处所，多半活用为动词。",
         "先还原句子成分，再判断词性，不要凭语感。",
       ],
-      mastery: 2,
-      date: "2026-11-26",
+      understood: false,
+      createdAt: "2026-11-26T18:47:00",
     },
     {
       id: "m-cn-2",
@@ -111,8 +126,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "举例论证的答案要落到「证明了什么观点」，不能只复述例子。",
         "答题模板：举……的例子，具体有力地论证了……",
       ],
-      mastery: 1,
-      date: "2026-11-23",
+      understood: false,
+      createdAt: "2026-11-23T20:51:00",
     },
   ],
   英语: [
@@ -127,8 +142,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "动作发生在主句动作之前，用 having done 强调先后顺序。",
         "主语 he 与 finish 是主动关系，不能用过去分词。",
       ],
-      mastery: 2,
-      date: "2026-11-25",
+      understood: false,
+      createdAt: "2026-11-25T21:30:00",
     },
     {
       id: "m-en-2",
@@ -141,8 +156,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "scan 强调快速查找信息，study 强调仔细看，与 carefully 更搭。",
         "完形填空先看副词和转折词，它们往往决定选项。",
       ],
-      mastery: 3,
-      date: "2026-11-21",
+      understood: true,
+      createdAt: "2026-11-21T15:09:00",
     },
   ],
   物理: [
@@ -157,8 +172,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "先整体求加速度 a=F/(3m)，再隔离 m 得 T=ma=F/3。",
         "连接体问题：先整体、后隔离，不要直接按质量比例分力。",
       ],
-      mastery: 2,
-      date: "2026-11-24",
+      understood: false,
+      createdAt: "2026-11-24T19:10:00",
     },
     {
       id: "m-ph-2",
@@ -171,8 +186,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "先判断原磁通方向（向下）和变化（增大），感应磁场要向上。",
         "右手螺旋定则：感应磁场向上 → 从上往下看为逆时针。",
       ],
-      mastery: 1,
-      date: "2026-11-20",
+      understood: false,
+      createdAt: "2026-11-20T20:36:00",
     },
   ],
   化学: [
@@ -187,8 +202,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "放热反应升温，平衡向吸热方向（逆反应）移动。",
         "记住「升温向吸热，加压向气体分子数少的一侧」。",
       ],
-      mastery: 1,
-      date: "2026-11-26",
+      understood: false,
+      createdAt: "2026-11-26T21:18:00",
     },
     {
       id: "m-ch-2",
@@ -201,8 +216,8 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "活泼金属失电子作负极，电子从负极流向正极。",
         "口诀：负失氧、正得还；电子外电路，离子内电路。",
       ],
-      mastery: 2,
-      date: "2026-11-19",
+      understood: false,
+      createdAt: "2026-11-19T18:55:00",
     },
   ],
 };
@@ -315,4 +330,14 @@ export function questionImage(m: Mistake): string {
 </svg>`;
 
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/** 2026-11-26T20:14:00 -> 11-26 */
+export function formatMistakeDate(iso: string) {
+  return iso.slice(5, 10);
+}
+
+/** 2026-11-26T20:14:00 -> 2026-11-26 20:14 */
+export function formatMistakeDateTime(iso: string) {
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
 }

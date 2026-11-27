@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
-import SummaryEditor from "./SummaryEditor.vue";
-import { updateMistakeSummary } from "../data/store";
+import ProgressBadge from "./ProgressBadge.vue";
+import MistakeSummary from "./MistakeSummary.vue";
+import { markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
 import {
   WEEK_LABELS,
   questionImage,
@@ -183,7 +184,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <Transition :name="dir === 1 ? 'slide-next' : 'slide-prev'" mode="out-in">
           <div :key="current.id" class="review-body">
             <div class="review-meta">
-              <span class="topic">{{ current.topic }}</span>
+              <div class="review-tags">
+                <span class="topic">{{ current.topic }}</span>
+                <ProgressBadge :level="progressOf(current)" />
+              </div>
               <span class="counter">{{ index + 1 }} / {{ total }}</span>
             </div>
 
@@ -202,11 +206,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
               <span class="answer-text">{{ current.correctAnswer }}</span>
             </div>
 
-            <SummaryEditor
+            <MistakeSummary
               :key="current.id"
               :items="current.summary"
+              :created-at="current.createdAt"
+              :updated-at="current.summaryUpdatedAt"
+              :understood="current.understood"
               tone="amber"
               @save="updateMistakeSummary(current.id, $event)"
+              @understood="markUnderstood(current.id)"
             />
           </div>
         </Transition>
@@ -420,6 +428,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.review-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
 }
 
 .topic {

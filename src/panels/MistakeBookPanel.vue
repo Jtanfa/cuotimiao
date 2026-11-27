@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
-import SummaryEditor from "./SummaryEditor.vue";
-import { updateMistakeSummary } from "../data/store";
-import type { Mistake, Subject } from "../data/mock";
+import ProgressBadge from "./ProgressBadge.vue";
+import MistakeSummary from "./MistakeSummary.vue";
+import { markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
+import { formatMistakeDate, type Mistake, type Subject } from "../data/mock";
 
 const props = defineProps<{
   open: boolean;
@@ -13,23 +13,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ close: [] }>();
-
-const expanded = ref<Set<string>>(new Set());
-
-function toggle(id: string) {
-  const next = new Set(expanded.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  expanded.value = next;
-}
-
-function isOpen(id: string) {
-  return expanded.value.has(id);
-}
-
-function masteryLabel(level: number) {
-  return level === 1 ? "待巩固" : level === 2 ? "在进步" : "已掌握";
-}
 </script>
 
 <template>
@@ -55,21 +38,13 @@ function masteryLabel(level: number) {
     </div>
 
     <div v-else class="list">
-      <article
-        v-for="m in mistakes"
-        :key="m.id"
-        class="card"
-        :class="{ open: isOpen(m.id) }"
-      >
+      <article v-for="m in mistakes" :key="m.id" class="card">
         <div class="card-head">
           <div class="card-title">
             <span class="topic">{{ m.topic }}</span>
-            <span class="date">{{ m.date.slice(5) }}</span>
+            <span class="date">{{ formatMistakeDate(m.createdAt) }}</span>
           </div>
-          <span class="mastery" :title="`掌握度 ${m.mastery}/3`">
-            <i v-for="n in 3" :key="n" :class="{ on: n <= m.mastery }" />
-            <em>{{ masteryLabel(m.mastery) }}</em>
-          </span>
+          <ProgressBadge :level="progressOf(m)" />
         </div>
 
         <p class="stem">{{ m.stem }}</p>
@@ -83,20 +58,16 @@ function masteryLabel(level: number) {
           <span class="answer-text">{{ m.correctAnswer }}</span>
         </div>
 
-        <button type="button" class="more" @click="toggle(m.id)">
-          {{ isOpen(m.id) ? "收起解析" : "查看解析摘要" }}
-          <span class="arrow" :class="{ up: isOpen(m.id) }">▾</span>
-        </button>
-
-        <Transition name="expand">
-          <SummaryEditor
-            v-if="isOpen(m.id)"
-            :key="m.id"
-            :items="m.summary"
-            tone="blue"
-            @save="updateMistakeSummary(m.id, $event)"
-          />
-        </Transition>
+        <MistakeSummary
+          :key="m.id"
+          :items="m.summary"
+          :created-at="m.createdAt"
+          :updated-at="m.summaryUpdatedAt"
+          :understood="m.understood"
+          tone="blue"
+          @save="updateMistakeSummary(m.id, $event)"
+          @understood="markUnderstood(m.id)"
+        />
       </article>
     </div>
   </FloatingPanel>
@@ -127,11 +98,6 @@ function masteryLabel(level: number) {
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.card.open {
-  border-color: rgba(74, 108, 247, 0.28);
-  box-shadow: 0 8px 22px rgba(74, 108, 247, 0.12);
-}
-
 .card-head {
   display: flex;
   align-items: flex-start;
@@ -156,32 +122,6 @@ function masteryLabel(level: number) {
   flex: none;
   font-size: 10.5px;
   color: #a3aab9;
-}
-
-.mastery {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-  padding-top: 3px;
-}
-
-.mastery i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(43, 50, 66, 0.14);
-}
-
-.mastery i.on {
-  background: #f59e0b;
-}
-
-.mastery em {
-  margin-left: 3px;
-  font-size: 10px;
-  font-style: normal;
-  color: #b08a52;
 }
 
 .stem {
@@ -228,32 +168,6 @@ function masteryLabel(level: number) {
   word-break: break-word;
 }
 
-.more {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-top: 9px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 11.5px;
-  color: #4a6cf7;
-  cursor: pointer;
-}
-
-.more:hover {
-  text-decoration: underline;
-}
-
-.arrow {
-  font-size: 9px;
-  transition: transform 0.18s ease;
-}
-
-.arrow.up {
-  transform: rotate(180deg);
-}
-
 .empty {
   padding: 60px 12px 20px;
   text-align: center;
@@ -275,14 +189,4 @@ function masteryLabel(level: number) {
   color: #8b93a7;
 }
 
-.expand-enter-active,
-.expand-leave-active {
-  transition: opacity 0.18s ease, transform 0.2s ease;
-}
-
-.expand-enter-from,
-.expand-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
 </style>
