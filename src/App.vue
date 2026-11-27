@@ -3,10 +3,14 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import DesktopBackdrop from "./desktop/DesktopBackdrop.vue";
 import PetWidget from "./pet/PetWidget.vue";
 import PetControls from "./pet/PetControls.vue";
+import ChatPanel from "./chat/ChatPanel.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
 
 const { mood, bubble, say, setMood } = usePetState();
+
+const chatOpen = ref(false);
+const petRect = ref({ x: 0, y: 0, w: 460, h: 620 });
 
 const hintVisible = ref(true);
 let hintTimer: number | undefined;
@@ -20,10 +24,21 @@ function hideHint() {
   window.clearTimeout(hintTimer);
 }
 
+function openChat() {
+  hideHint();
+  chatOpen.value = true;
+}
+
+function closeChat() {
+  chatOpen.value = false;
+  setMood("idle");
+}
+
 function onTap() {
   hideHint();
-  setMood("happy", 1400);
-  say(pick(LINES.tap));
+  openChat();
+  setMood("happy", 1200);
+  say(pick(LINES.tap), 2400);
 }
 
 function onDoubleTap() {
@@ -50,6 +65,12 @@ async function onFileDrop(file: File) {
   setMood("happy", 2600);
   say("识别功能还没接上哦，等后端好了我就能帮你入库啦～", 4200);
   busy = false;
+}
+
+function onChatMood(next: PetMood) {
+  if (next === "thinking") setMood("thinking");
+  else if (next === "happy") setMood("happy", 1600);
+  else setMood(next);
 }
 
 function onChangeMood(next: PetMood) {
@@ -81,7 +102,7 @@ onMounted(() => {
   }, 12_000);
 
   chatterTimer = window.setInterval(() => {
-    if (mood.value === "idle" && !bubble.value && !busy) {
+    if (!chatOpen.value && mood.value === "idle" && !bubble.value && !busy) {
       say(pick(LINES.idle), 3600);
     }
   }, 22_000);
@@ -107,13 +128,23 @@ onBeforeUnmount(() => {
     @tap="onTap"
     @double-tap="onDoubleTap"
     @file-drop="onFileDrop"
+    @rect="petRect = $event"
   />
 
-  <PetControls :mood="mood" @change="onChangeMood" />
+  <ChatPanel
+    :open="chatOpen"
+    :anchor="petRect"
+    @close="closeChat"
+    @mood="onChatMood"
+  />
+
+  <Transition name="fade">
+    <PetControls v-if="!chatOpen" :mood="mood" @change="onChangeMood" />
+  </Transition>
 
   <Transition name="hint">
-    <div v-if="hintVisible" class="hint">
-      把一张题目图片拖到宠物身上试试 ✨
+    <div v-if="hintVisible && !chatOpen" class="hint">
+      点我聊天，或把一张题目图片拖到我身上 ✨
     </div>
   </Transition>
 </template>
@@ -145,5 +176,15 @@ onBeforeUnmount(() => {
 .hint-leave-to {
   opacity: 0;
   transform: translateX(-50%) translateY(-8px);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 </style>

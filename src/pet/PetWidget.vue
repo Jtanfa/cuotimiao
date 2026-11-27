@@ -13,6 +13,7 @@ const emit = defineEmits<{
   tap: [];
   doubleTap: [];
   fileDrop: [file: File];
+  rect: [rect: { x: number; y: number; w: number; h: number }];
 }>();
 
 const WIDTH = 460;
@@ -29,7 +30,7 @@ let startY = 0;
 let originX = 0;
 let originY = 0;
 let moved = false;
-let tapTimer: number | undefined;
+let lastTapAt = 0;
 let dragDepth = 0;
 
 function clampPos() {
@@ -42,6 +43,11 @@ function clampPos() {
 function placeInitial() {
   pos.x = Math.max(16, window.innerWidth - WIDTH - 48);
   pos.y = Math.max(16, window.innerHeight - HEIGHT - 72);
+  emitRect();
+}
+
+function emitRect() {
+  emit("rect", { x: pos.x, y: pos.y, w: WIDTH, h: HEIGHT });
 }
 
 function onPointerDown(e: PointerEvent) {
@@ -79,16 +85,15 @@ function onPointerUp(e: PointerEvent) {
   }
   if (moved) return;
 
-  if (tapTimer) {
-    window.clearTimeout(tapTimer);
-    tapTimer = undefined;
+  // 单击立刻响应；260ms 内的第二下算双击
+  const now = Date.now();
+  if (now - lastTapAt < 260) {
+    lastTapAt = 0;
     emit("doubleTap");
-    return;
-  }
-  tapTimer = window.setTimeout(() => {
-    tapTimer = undefined;
+  } else {
+    lastTapAt = now;
     emit("tap");
-  }, 220);
+  }
 }
 
 function hasFiles(e: DragEvent) {
@@ -124,6 +129,8 @@ function onWindowPointerMove(e: PointerEvent) {
   stage.value?.focusAt(e.clientX, e.clientY);
 }
 
+watch(pos, emitRect);
+
 watch(
   () => props.mood,
   (mood) => {
@@ -140,7 +147,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  window.clearTimeout(tapTimer);
   window.removeEventListener("pointermove", onWindowPointerMove);
   window.removeEventListener("resize", clampPos);
 });

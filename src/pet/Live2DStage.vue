@@ -14,6 +14,7 @@ const model = shallowRef<Model>();
 let baseWidth = 0;
 let baseHeight = 0;
 let observer: ResizeObserver | undefined;
+let disposePose: (() => void) | undefined;
 
 const MODEL_URL = "/models/hiyori/Hiyori.model3.json";
 
@@ -76,8 +77,28 @@ onMounted(async () => {
     baseWidth = m.width;
     baseHeight = m.height;
 
+    // Hiyori 有 PartArmA / PartArmB 两组手臂，依赖 pose3.json 互斥显示。
+    // 库在部分环境下不会主动初始化 pose，导致两组手臂同时可见（看起来像四只手）。
+    // 这里手动跑一次完成初始化，并每帧同步，保证动作切换时也能正确淡入淡出。
+    const internal = m.internalModel as {
+      pose?: { updateParameters: (model: unknown, dt: number) => void };
+      coreModel: unknown;
+    };
+    if (internal.pose) {
+      internal.pose.updateParameters(internal.coreModel, 1);
+      const poseTick = () => {
+        internal.pose?.updateParameters(internal.coreModel, application.ticker.deltaMS / 1000);
+      };
+      application.ticker.add(poseTick);
+      disposePose = () => application.ticker.remove(poseTick);
+    }
+
     model.value = m;
     layout();
+
+    if (import.meta.env.DEV) {
+      (window as unknown as Record<string, unknown>).__pet = m;
+    }
 
     observer = new ResizeObserver(layout);
     observer.observe(el);
@@ -89,6 +110,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  disposePose?.();
+  disposePose = undefined;
   observer?.disconnect();
   observer = undefined;
   model.value = undefined;
