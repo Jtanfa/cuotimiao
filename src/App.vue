@@ -86,6 +86,20 @@ watch(subjectId, (id) => {
   void fetchStats(id);
 });
 
+/** 数据库里还没有科目时，新增的第一个科目自动成为桌宠当前科目 */
+watch(
+  () => subjectStore.list.map((s) => s.id).join(","),
+  () => {
+    if (subjectId.value) return;
+    const first = subjectStore.list[0];
+    if (!first) return;
+    subjectId.value = first.id;
+    bookSubjectId.value = first.id;
+    archiveSubjectId.value = first.id;
+    pickerDefaultSubject.value = first.id;
+  },
+);
+
 const capturing = ref(false);
 const dialogError = ref("");
 
@@ -218,8 +232,11 @@ function togglePanel(name: Exclude<PanelName, null>) {
     setMood("idle");
     return;
   }
-  // 科目还没加载完时不打开业务面板
-  if (!subjectId.value) return;
+  // 还没有任何科目时，先引导用户新增科目
+  if (!subjectId.value) {
+    say("还没有科目，先点「录入」或左上角 ▾ 新增一个科目吧～", 4200);
+    return;
+  }
   // 从桌宠菜单进入时带上当前学科，其余筛选条件保持默认
   if (name === "book") {
     bookSubjectId.value = subjectId.value;

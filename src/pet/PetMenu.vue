@@ -20,6 +20,8 @@ const pickerOpen = ref(false);
 const root = ref<HTMLElement>();
 
 const subjectName = computed(() => subjectNameOf(props.subject));
+/** 还没有任何科目时，按钮上直接提示去新增，避免出现空白按钮 */
+const subjectLabel = computed(() => subjectName.value || "新增科目");
 
 const adding = ref(false);
 const newName = ref("");
@@ -112,7 +114,7 @@ onBeforeUnmount(() =>
         <path d="M8 4.4C6.8 3.4 5.3 3 3.4 3H2.5v9.8h1c1.8 0 3.3.4 4.5 1.3V4.4Z" />
         <path d="M8 4.4C9.2 3.4 10.7 3 12.6 3h.9v9.8h-1c-1.8 0-3.3.4-4.5 1.3V4.4Z" />
       </svg>
-      {{ subjectName }}
+      {{ subjectLabel }}
       <span class="chev" :class="{ up: pickerOpen }">▾</span>
     </button>
     <Transition name="subject">
@@ -121,6 +123,9 @@ onBeforeUnmount(() =>
           <div class="subjects-title">切换科目</div>
 
           <div class="subject-list">
+            <p v-if="!subjectStore.list.length" class="subject-empty">
+              还没有科目，先新增一个吧
+            </p>
             <button
               v-for="s in subjectStore.list"
               :key="s.id"
@@ -364,6 +369,13 @@ onBeforeUnmount(() =>
 .subject-list::-webkit-scrollbar-thumb {
   border-radius: 3px;
   background: rgba(43, 50, 66, 0.14);
+}
+
+.subject-empty {
+  margin: 0;
+  padding: 7px 9px;
+  font-size: 11px;
+  color: #a3aab9;
 }
 
 .subject-item {
