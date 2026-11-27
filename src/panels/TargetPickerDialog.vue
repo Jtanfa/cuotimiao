@@ -32,6 +32,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   cancel: [];
   capture: [];
+  upload: [file: File];
   confirm: [target: TargetSelection];
   manual: [target: TargetSelection];
 }>();
@@ -39,6 +40,7 @@ const emit = defineEmits<{
 const selectedSubject = ref(0);
 const selectedChapter = ref(0);
 const card = ref<HTMLElement>();
+const fileInput = ref<HTMLInputElement>();
 
 const pos = reactive({ x: 0, y: 0 });
 const dragging = ref(false);
@@ -186,6 +188,21 @@ async function createChapter() {
   newChapter.value = "";
 }
 
+/** 虚线区 / 更换图片 都走本地文件选择 */
+function pickFile() {
+  if (props.capturing) return;
+  fileInput.value?.click();
+}
+
+function onFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // 清空 value，方便再次选择同一个文件
+  input.value = "";
+  if (!file) return;
+  emit("upload", file);
+}
+
 function currentTarget(): TargetSelection | null {
   if (!selectedSubject.value || !selectedChapter.value) return null;
   return {
@@ -269,7 +286,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
         <div class="icon">🗂️</div>
         <div class="titles">
           <div class="title">录入题目</div>
-          <div class="sub">截图后自动识别，也可以跳过后手动填写</div>
+          <div class="sub">上传图片或截图后自动识别，也可以跳过后手动填写</div>
         </div>
         <button type="button" class="close" title="关闭" @click="cancel">
           ✕
@@ -285,26 +302,40 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 type="button"
                 class="retake"
                 :disabled="capturing"
-                @click="emit('capture')"
+                @click="pickFile"
               >
-                {{ capturing ? "正在截图…" : "重新截图" }}
+                更换图片
               </button>
             </div>
           </div>
           <button
             v-else
             type="button"
-            class="capture-empty"
+            class="upload-empty"
             :disabled="capturing"
-            :title="capturing ? '正在打开截图…' : '截图'"
-            @click="emit('capture')"
+            :title="capturing ? '正在截图…' : '上传题目图片'"
+            @click="pickFile"
           >
-            <span v-if="capturing" class="capture-spinner" />
-            <span v-else class="capture-plus-sign">+</span>
-            <span class="capture-hint">
-              {{ capturing ? "正在打开截图…" : "点 + 截图识别" }}
+            <span class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+                <circle cx="8.5" cy="9.5" r="1.6" />
+                <path d="M4 16.5l4.6-4.2 3.4 3 2.8-2.4L20 17" />
+              </svg>
+            </span>
+            <span class="upload-title">上传图片</span>
+            <span class="upload-hint">
+              点这里选择题目图片，或点下方「截图」抓屏
             </span>
           </button>
+
+          <input
+            ref="fileInput"
+            class="file-input"
+            type="file"
+            accept="image/*"
+            @change="onFilePicked"
+          />
 
           <p v-if="captureError" class="capture-error">{{ captureError }}</p>
 
@@ -416,6 +447,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
           </div>
           <div class="actions">
             <button type="button" class="ghost" @click="cancel">取消</button>
+            <button
+              type="button"
+              class="shot"
+              :disabled="capturing"
+              title="截取屏幕或窗口，截完自动放到上面的预览区"
+              @click="emit('capture')"
+            >
+              {{ capturing ? "正在截图…" : "截图" }}
+            </button>
             <button
               type="button"
               class="manual"
@@ -598,12 +638,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   cursor: wait;
 }
 
-.capture-empty {
+.upload-empty {
   display: grid;
-  place-items: center;
+  justify-items: center;
+  gap: 6px;
   width: 100%;
   margin-bottom: 12px;
-  padding: 28px 18px;
+  padding: 24px 18px;
   border: 1.5px dashed rgba(74, 108, 247, 0.35);
   border-radius: 12px;
   background: rgba(74, 108, 247, 0.03);
@@ -614,43 +655,44 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
     border-color 0.15s ease;
 }
 
-.capture-empty:hover:not(:disabled) {
+.upload-empty:hover:not(:disabled) {
   border-color: rgba(74, 108, 247, 0.55);
   background: rgba(74, 108, 247, 0.07);
 }
 
-.capture-empty:disabled {
+.upload-empty:disabled {
   cursor: wait;
   opacity: 0.8;
 }
 
-.capture-plus-sign {
-  margin-top: -4px;
-  font-size: 44px;
-  font-weight: 300;
-  line-height: 1;
+.upload-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(74, 108, 247, 0.1);
   color: #4a6cf7;
 }
 
-.capture-hint {
-  margin-top: 5px;
+.upload-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.upload-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #4a6cf7;
+}
+
+.upload-hint {
   font-size: 10.5px;
   color: #8b93a7;
 }
 
-.capture-spinner {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid rgba(74, 108, 247, 0.2);
-  border-top-color: #4a6cf7;
-  animation: picker-spin 0.8s linear infinite;
-}
-
-@keyframes picker-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.file-input {
+  display: none;
 }
 
 .capture-error {
@@ -816,12 +858,29 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 .ghost,
 .primary,
-.manual {
+.manual,
+.shot {
   padding: 7px 14px;
   border-radius: 10px;
   font-size: 12px;
   cursor: pointer;
   transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.shot {
+  padding: 7px 12px;
+  border: 1px solid rgba(43, 50, 66, 0.12);
+  background: #fff;
+  color: #4a5266;
+}
+
+.shot:hover:not(:disabled) {
+  background: rgba(43, 50, 66, 0.05);
+}
+
+.shot:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .manual {
@@ -865,7 +924,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 .primary:active:not(:disabled),
 .ghost:active,
-.manual:active:not(:disabled) {
+.manual:active:not(:disabled),
+.shot:active:not(:disabled) {
   transform: scale(0.97);
 }
 

@@ -105,7 +105,7 @@ const dialogError = ref("");
 
 interface PendingSubmission {
   label: string;
-  source: "drop" | "shot";
+  source: "drop" | "shot" | "upload";
   preview: string | null;
   objectUrl: string | null;
   file: File | null;
@@ -324,7 +324,7 @@ function onDoubleTap() {
 
 /** 打开「科目 · 章节」二级框；真正开始识别时才占用处理位 */
 function startSubmission(
-  source: "drop" | "shot",
+  source: "drop" | "shot" | "upload",
   label: string,
   preview: string | null,
   objectUrl: string | null,
@@ -578,6 +578,30 @@ async function onDialogCapture() {
   }
 }
 
+/** 录入框里上传本地图片：直接替换上方预览，截图后同样走这里赋值 */
+function onDialogUpload(file: File) {
+  const current = pending.value;
+  if (!current) return;
+
+  if (file.type && !file.type.startsWith("image/")) {
+    dialogError.value = "只能上传图片文件（PNG / JPG 等）";
+    return;
+  }
+
+  if (current.objectUrl) URL.revokeObjectURL(current.objectUrl);
+  const url = URL.createObjectURL(file);
+  current.objectUrl = url;
+  current.preview = url;
+  current.label = file.name;
+  current.source = "upload";
+  current.file = file;
+  dialogError.value = "";
+
+  hideHint();
+  setMood("happy", 1400);
+  say("图片已经放好啦，选好科目章节就开始识别～", 2600);
+}
+
 function onChatMood(next: PetMood) {
   if (next === "thinking") setMood("thinking");
   else if (next === "happy") setMood("happy", 1600);
@@ -706,6 +730,7 @@ onBeforeUnmount(() => {
     :capture-error="dialogError"
     @cancel="onTargetCancel"
     @capture="onDialogCapture"
+    @upload="onDialogUpload"
     @confirm="onTargetConfirm"
     @manual="onManualRecord"
   />
