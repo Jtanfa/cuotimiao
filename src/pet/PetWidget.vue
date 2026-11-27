@@ -1,0 +1,334 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import Live2DStage from "./Live2DStage.vue";
+import PetBubble from "./PetBubble.vue";
+import type { PetMood } from "./lines";
+
+const props = defineProps<{
+  mood: PetMood;
+  bubble: string;
+}>();
+
+const emit = defineEmits<{
+  tap: [];
+  doubleTap: [];
+  fileDrop: [file: File];
+}>();
+
+const WIDTH = 460;
+const HEIGHT = 620;
+
+const stage = ref<InstanceType<typeof Live2DStage>>();
+
+const pos = reactive({ x: 0, y: 0 });
+const dragging = ref(false);
+const dropActive = ref(false);
+
+let startX = 0;
+let startY = 0;
+let originX = 0;
+let originY = 0;
+let moved = false;
+let tapTimer: number | undefined;
+let dragDepth = 0;
+
+function clampPos() {
+  const maxX = window.innerWidth - 160;
+  const maxY = window.innerHeight - 200;
+  pos.x = Math.min(Math.max(pos.x, -120), maxX);
+  pos.y = Math.min(Math.max(pos.y, 40), maxY);
+}
+
+function placeInitial() {
+  pos.x = Math.max(16, window.innerWidth - WIDTH - 48);
+  pos.y = Math.max(16, window.innerHeight - HEIGHT - 72);
+}
+
+function onPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return;
+  dragging.value = true;
+  moved = false;
+  startX = e.clientX;
+  startY = e.clientY;
+  originX = pos.x;
+  originY = pos.y;
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  } catch {
+    /* 某些环境（含合成事件）不支持指针捕获 */
+  }
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!dragging.value) return;
+  const dx = e.clientX - startX;
+  const dy = e.clientY - startY;
+  if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+  pos.x = originX + dx;
+  pos.y = originY + dy;
+  clampPos();
+}
+
+function onPointerUp(e: PointerEvent) {
+  if (!dragging.value) return;
+  dragging.value = false;
+  try {
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  } catch {
+    /* 指针已释放或无捕获 */
+  }
+  if (moved) return;
+
+  if (tapTimer) {
+    window.clearTimeout(tapTimer);
+    tapTimer = undefined;
+    emit("doubleTap");
+    return;
+  }
+  tapTimer = window.setTimeout(() => {
+    tapTimer = undefined;
+    emit("tap");
+  }, 220);
+}
+
+function hasFiles(e: DragEvent) {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files");
+}
+
+function onDragEnter(e: DragEvent) {
+  if (!hasFiles(e)) return;
+  dragDepth += 1;
+  dropActive.value = true;
+}
+
+function onDragOver(e: DragEvent) {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+}
+
+function onDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropActive.value = false;
+}
+
+function onDrop(e: DragEvent) {
+  dragDepth = 0;
+  dropActive.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (file && file.type.startsWith("image/")) emit("fileDrop", file);
+}
+
+function onWindowPointerMove(e: PointerEvent) {
+  if (dragging.value) return;
+  stage.value?.focusAt(e.clientX, e.clientY);
+}
+
+watch(
+  () => props.mood,
+  (mood) => {
+    if (mood === "happy") stage.value?.playMotion("TapBody");
+    else if (mood === "confused") stage.value?.playMotion("TapBody", 0);
+    else if (mood === "thinking") stage.value?.playMotion("Idle");
+  },
+);
+
+onMounted(() => {
+  placeInitial();
+  window.addEventListener("pointermove", onWindowPointerMove);
+  window.addEventListener("resize", clampPos);
+});
+
+onBeforeUnmount(() => {
+  window.clearTimeout(tapTimer);
+  window.removeEventListener("pointermove", onWindowPointerMove);
+  window.removeEventListener("resize", clampPos);
+});
+</script>
+
+<template>
+  <div
+    class="pet-widget"
+    :class="[`is-${mood}`, { 'is-dragging': dragging, 'is-drop': dropActive }]"
+    :style="{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${WIDTH}px`, height: `${HEIGHT}px` }"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerUp"
+    @dragenter.prevent.stop="onDragEnter"
+    @dragover.stop="onDragOver"
+    @dragleave.stop="onDragLeave"
+    @drop.prevent.stop="onDrop"
+  >
+    <div class="pet-bubble">
+      <PetBubble :text="bubble" />
+    </div>
+
+    <div class="pet-body">
+      <Live2DStage ref="stage" />
+    </div>
+
+    <div class="pet-shadow" />
+
+    <Transition name="ring">
+      <div v-if="dropActive" class="drop-ring">
+        <span>松手就识别</span>
+      </div>
+    </Transition>
+  </div>
+</template>
+
+<style scoped>
+.pet-widget {
+  position: fixed;
+  z-index: 30;
+  cursor: grab;
+  touch-action: none;
+  transition: filter 0.3s ease;
+}
+
+.pet-widget.is-dragging {
+  cursor: grabbing;
+}
+
+.pet-body {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+}
+
+.pet-bubble {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.pet-shadow {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  width: 190px;
+  height: 26px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(24, 30, 46, 0.32) 0%,
+    rgba(24, 30, 46, 0.14) 45%,
+    rgba(24, 30, 46, 0) 72%
+  );
+  filter: blur(4px);
+  pointer-events: none;
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+
+.is-dragging .pet-shadow {
+  transform: translateX(-50%) scale(0.78);
+  opacity: 0.6;
+}
+
+/* 状态动画 */
+.is-thinking .pet-body {
+  animation: think-tilt 2.6s ease-in-out infinite;
+}
+
+.is-happy .pet-body {
+  animation: hop 0.55s ease;
+}
+
+.is-confused .pet-body {
+  animation: shake 0.5s ease;
+}
+
+.is-sleeping .pet-body {
+  filter: saturate(0.55) brightness(0.92);
+  animation: sleep-breathe 4s ease-in-out infinite;
+}
+
+@keyframes think-tilt {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-2.2deg);
+  }
+}
+
+@keyframes hop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  35% {
+    transform: translateY(-18px) scale(1.02);
+  }
+  70% {
+    transform: translateY(0) scale(0.99);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  25% {
+    transform: translateX(-6px) rotate(-1.5deg);
+  }
+  75% {
+    transform: translateX(6px) rotate(1.5deg);
+  }
+}
+
+@keyframes sleep-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.985);
+  }
+}
+
+/* 拖放高亮 */
+.drop-ring {
+  position: absolute;
+  inset: 16% 10% 8%;
+  border: 2px dashed rgba(59, 130, 246, 0.85);
+  border-radius: 32px;
+  background: rgba(59, 130, 246, 0.08);
+  pointer-events: none;
+}
+
+.drop-ring span {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+}
+
+.ring-enter-active,
+.ring-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.ring-enter-from,
+.ring-leave-to {
+  opacity: 0;
+  transform: scale(0.97);
+}
+</style>

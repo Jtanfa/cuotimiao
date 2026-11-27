@@ -1,160 +1,149 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import DesktopBackdrop from "./desktop/DesktopBackdrop.vue";
+import PetWidget from "./pet/PetWidget.vue";
+import PetControls from "./pet/PetControls.vue";
+import { usePetState } from "./pet/usePetState";
+import { LINES, pick, type PetMood } from "./pet/lines";
 
-const greetMsg = ref("");
-const name = ref("");
+const { mood, bubble, say, setMood } = usePetState();
 
-async function greet() {
-  // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-  greetMsg.value = await invoke("greet", { name: name.value });
+const hintVisible = ref(true);
+let hintTimer: number | undefined;
+let chatterTimer: number | undefined;
+let busy = false;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function hideHint() {
+  hintVisible.value = false;
+  window.clearTimeout(hintTimer);
 }
+
+function onTap() {
+  hideHint();
+  setMood("happy", 1400);
+  say(pick(LINES.tap));
+}
+
+function onDoubleTap() {
+  hideHint();
+  setMood("happy", 1800);
+  say(pick(LINES.doubleTap));
+}
+
+async function onFileDrop(file: File) {
+  if (busy) return;
+  busy = true;
+  hideHint();
+
+  setMood("thinking");
+  say(pick(LINES.drop), 1500);
+  await wait(1500);
+
+  say(pick(LINES.thinking), 1600);
+  await wait(1700);
+
+  say(`这张「${file.name}」看起来是道题……`, 2200);
+  await wait(2200);
+
+  setMood("happy", 2600);
+  say("识别功能还没接上哦，等后端好了我就能帮你入库啦～", 4200);
+  busy = false;
+}
+
+function onChangeMood(next: PetMood) {
+  hideHint();
+  setMood(next);
+  if (next === "sleeping") say(pick(LINES.sleep), 4000);
+  else if (next === "thinking") say(pick(LINES.thinking));
+  else if (next === "happy") say(pick(LINES.happy));
+  else if (next === "confused") say(pick(LINES.confused));
+  else say(pick(LINES.idle));
+}
+
+function preventDefault(e: Event) {
+  e.preventDefault();
+}
+
+function onWindowDrop(e: DragEvent) {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  hideHint();
+  setMood("confused", 1800);
+  say("拖到我身上才行哦～");
+}
+
+onMounted(() => {
+  hintTimer = window.setTimeout(() => {
+    hintVisible.value = false;
+  }, 12_000);
+
+  chatterTimer = window.setInterval(() => {
+    if (mood.value === "idle" && !bubble.value && !busy) {
+      say(pick(LINES.idle), 3600);
+    }
+  }, 22_000);
+
+  window.addEventListener("dragover", preventDefault);
+  window.addEventListener("drop", onWindowDrop);
+});
+
+onBeforeUnmount(() => {
+  window.clearTimeout(hintTimer);
+  window.clearInterval(chatterTimer);
+  window.removeEventListener("dragover", preventDefault);
+  window.removeEventListener("drop", onWindowDrop);
+});
 </script>
 
 <template>
-  <main class="container">
-    <h1>Welcome to Tauri + Vue</h1>
+  <DesktopBackdrop />
 
-    <div class="row">
-      <a href="https://vite.dev" target="_blank">
-        <img src="/vite.svg" class="logo vite" alt="Vite logo" />
-      </a>
-      <a href="https://tauri.app" target="_blank">
-        <img src="/tauri.svg" class="logo tauri" alt="Tauri logo" />
-      </a>
-      <a href="https://vuejs.org/" target="_blank">
-        <img src="./assets/vue.svg" class="logo vue" alt="Vue logo" />
-      </a>
+  <PetWidget
+    :mood="mood"
+    :bubble="bubble"
+    @tap="onTap"
+    @double-tap="onDoubleTap"
+    @file-drop="onFileDrop"
+  />
+
+  <PetControls :mood="mood" @change="onChangeMood" />
+
+  <Transition name="hint">
+    <div v-if="hintVisible" class="hint">
+      把一张题目图片拖到宠物身上试试 ✨
     </div>
-    <p>Click on the Tauri, Vite, and Vue logos to learn more.</p>
-
-    <form class="row" @submit.prevent="greet">
-      <input id="greet-input" v-model="name" placeholder="Enter a name..." />
-      <button type="submit">Greet</button>
-    </form>
-    <p>{{ greetMsg }}</p>
-  </main>
+  </Transition>
 </template>
 
 <style scoped>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
+.hint {
+  position: fixed;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: #33405a;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 6px 18px rgba(31, 41, 55, 0.1);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
 }
 
-.logo.vue:hover {
-  filter: drop-shadow(0 0 2em #249b73);
+.hint-enter-active,
+.hint-leave-active {
+  transition: opacity 0.4s ease, transform 0.4s ease;
 }
 
-</style>
-<style>
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
+.hint-enter-from,
+.hint-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-8px);
 }
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
-  display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
-
-#greet-input {
-  margin-right: 5px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  a:hover {
-    color: #24c8db;
-  }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
-  }
-}
-
 </style>
