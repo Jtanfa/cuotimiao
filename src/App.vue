@@ -5,7 +5,6 @@ import PetWidget from "./pet/PetWidget.vue";
 import ChatPanel from "./chat/ChatPanel.vue";
 import MistakeBookPanel from "./panels/MistakeBookPanel.vue";
 import AnalysisPanel from "./panels/AnalysisPanel.vue";
-import ScreenshotPanel from "./panels/ScreenshotPanel.vue";
 import TargetPickerDialog from "./panels/TargetPickerDialog.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
@@ -28,8 +27,8 @@ const stats = computed(
   () => subjectStore.stats[subject.value] ?? createEmptyStats(subject.value),
 );
 
-const shot = ref<string | null>(null);
 const capturing = ref(false);
+const dialogError = ref("");
 
 interface PendingSubmission {
   task: number;
@@ -66,6 +65,7 @@ function cleanupPending() {
   }
   pending.value = null;
   pickerOpen.value = false;
+  dialogError.value = "";
 }
 
 function armLockTimeout(id: number) {
@@ -178,8 +178,14 @@ function startSubmission(
   pending.value = { task, label, source, preview, objectUrl, file };
   pickerDefaultSubject.value = subject.value;
   pickerOpen.value = true;
+  dialogError.value = "";
   setMood("idle");
-  say("先给这道题选个科目和章节吧～", 2600);
+  say(
+    preview
+      ? "先给这道题选个科目和章节吧～"
+      : "点下面的截图按钮，把题目截下来吧～",
+    2600,
+  );
   return true;
 }
 
@@ -230,6 +236,7 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
     cleanupPending();
     return;
   }
+  if (!current.preview) return;
 
   const { task, label, objectUrl } = current;
   if (subjectStore.list.some((s) => s.id === target.subject)) {
@@ -264,46 +271,49 @@ function onFileDrop(file: File) {
   }
 }
 
-/** 截图：网页版走 getDisplayMedia，Windows / macOS 由浏览器弹窗选择屏幕 */
-async function onScreenshot() {
-  if (capturing.value) return;
-
-  // 处理中不允许再开新的截图；上一道题结束/异常解锁后才能继续
+/** 点击菜单「截图」：先打开添加题目框，由框里的截图按钮触发真正截图 */
+function onScreenshot() {
   if (processing.value) {
     busyFeedback();
     return;
   }
+  startSubmission("shot", "屏幕截图", null, null);
+}
+
+/** 二级框里的「截图 / 重新截图」 */
+async function onDialogCapture() {
+  if (capturing.value || !pending.value) return;
 
   capturing.value = true;
+  dialogError.value = "";
   hideHint();
   setMood("thinking");
   say("准备截图…在弹出的窗口里选题目所在的屏幕或窗口", 3200);
 
   try {
     const result = await captureScreen();
-    shot.value = result.dataUrl;
-    activePanel.value = "shot";
+    const current = pending.value;
+    if (!current) return;
+
+    if (current.objectUrl) {
+      URL.revokeObjectURL(current.objectUrl);
+      current.objectUrl = null;
+    }
+    current.preview = result.dataUrl;
+    current.label = "屏幕截图";
+    current.source = "shot";
+    current.file = result.file;
+
     setMood("happy", 1400);
-    say("截好啦，看看是不是这道题？", 2600);
+    say("截好啦，选好科目章节就开始识别～", 2600);
   } catch (err) {
+    const text = screenshotErrorText(err);
+    dialogError.value = text;
     setMood("confused", 2000);
-    say(screenshotErrorText(err), 6200);
+    say(text, 6200);
   } finally {
     capturing.value = false;
   }
-}
-
-function onShotRetake() {
-  void onScreenshot();
-}
-
-function onShotRecognize() {
-  if (!shot.value) return;
-  if (processing.value) {
-    busyFeedback();
-    return;
-  }
-  startSubmission("shot", "屏幕截图", shot.value, null);
 }
 
 function onChatMood(next: PetMood) {
@@ -397,21 +407,15 @@ onBeforeUnmount(() => {
     @close="closePanel"
   />
 
-  <ScreenshotPanel
-    :open="activePanel === 'shot'"
-    :anchor="petRect"
-    :image="shot"
-    @close="closePanel"
-    @retake="onShotRetake"
-    @recognize="onShotRecognize"
-  />
-
   <TargetPickerDialog
     :open="pickerOpen"
     :preview="pendingPreview"
     :label="pendingLabel"
     :default-subject="pickerDefaultSubject"
+    :capturing="capturing"
+    :capture-error="dialogError"
     @cancel="onTargetCancel"
+    @capture="onDialogCapture"
     @confirm="onTargetConfirm"
   />
 

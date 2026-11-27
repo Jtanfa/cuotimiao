@@ -15,15 +15,21 @@ import {
   subjectStore,
 } from "../data/store";
 
-const props = defineProps<{
-  open: boolean;
-  preview?: string | null;
-  label?: string;
-  defaultSubject: Subject;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    preview?: string | null;
+    label?: string;
+    defaultSubject: Subject;
+    capturing?: boolean;
+    captureError?: string;
+  }>(),
+  { preview: null, label: "", capturing: false, captureError: "" },
+);
 
 const emit = defineEmits<{
   cancel: [];
+  capture: [];
   confirm: [target: { subject: string; chapter: string }];
 }>();
 
@@ -174,8 +180,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
         <header class="head">
           <div class="icon">🗂️</div>
           <div class="titles">
-            <div class="title">选择科目 · 章节</div>
-            <div class="sub">给这道题归个类，之后可以按章节复习</div>
+            <div class="title">添加题目</div>
+            <div class="sub">截图或拖入图片后，选择科目和章节</div>
           </div>
           <button type="button" class="close" title="关闭" @click="cancel">
             ✕
@@ -185,8 +191,32 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
         <div class="body">
           <div v-if="preview" class="preview">
             <img :src="preview" alt="待识别题目" draggable="false" />
-            <span class="file-name">{{ label || "待识别题目" }}</span>
+            <div class="preview-info">
+              <span class="file-name">{{ label || "待识别题目" }}</span>
+              <button
+                type="button"
+                class="retake"
+                :disabled="capturing"
+                @click="emit('capture')"
+              >
+                {{ capturing ? "正在截图…" : "📷 重新截图" }}
+              </button>
+            </div>
           </div>
+          <div v-else class="capture-empty">
+            <button
+              type="button"
+              class="capture-btn"
+              :disabled="capturing"
+              @click="emit('capture')"
+            >
+              <span class="capture-icon">{{ capturing ? "⏳" : "📷" }}</span>
+              <span>{{ capturing ? "正在打开截图…" : "点击截图" }}</span>
+            </button>
+            <p>也可以直接把题目图片拖到桌宠身上</p>
+          </div>
+
+          <p v-if="captureError" class="capture-error">{{ captureError }}</p>
 
           <div class="field">
             <div class="field-head">
@@ -299,7 +329,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <button
               type="button"
               class="primary"
-              :disabled="!selectedSubject || !selectedChapter"
+              :disabled="
+                !preview ||
+                !selectedSubject ||
+                !selectedChapter ||
+                capturing
+              "
               @click="confirm"
             >
               开始识别
@@ -433,14 +468,104 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   object-fit: contain;
 }
 
-.file-name {
+.preview-info {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.file-name {
+  max-width: 100%;
   overflow: hidden;
   font-size: 11.5px;
   color: #6b7387;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.retake {
+  padding: 5px 10px;
+  border: 1px solid rgba(74, 108, 247, 0.3);
+  border-radius: 999px;
+  background: rgba(74, 108, 247, 0.06);
+  font-size: 10.5px;
+  color: #4a6cf7;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.retake:hover:not(:disabled) {
+  background: rgba(74, 108, 247, 0.12);
+}
+
+.retake:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.capture-empty {
+  margin-bottom: 12px;
+  padding: 16px;
+  border: 1.5px dashed rgba(74, 108, 247, 0.35);
+  border-radius: 12px;
+  background: rgba(74, 108, 247, 0.03);
+  text-align: center;
+}
+
+.capture-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 24px;
+  border: 0;
+  border-radius: 10px;
+  background: #4a6cf7;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(74, 108, 247, 0.25);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.capture-btn:hover:not(:disabled) {
+  background: #3b5bee;
+}
+
+.capture-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.capture-btn:disabled {
+  background: rgba(43, 50, 66, 0.12);
+  color: rgba(255, 255, 255, 0.85);
+  box-shadow: none;
+  cursor: wait;
+}
+
+.capture-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.capture-empty p {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: #a3aab9;
+}
+
+.capture-error {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.07);
+  font-size: 11px;
+  line-height: 1.6;
+  color: #c0392b;
 }
 
 .field + .field {
