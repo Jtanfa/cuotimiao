@@ -185,6 +185,19 @@ onBeforeUnmount(() =>
     <button
       type="button"
       class="item"
+      :class="{ active: activePanel === 'archive' }"
+      title="已掌握归档"
+      @click="emit('open', 'archive')"
+    >
+      <span class="ico">🗂️</span>
+      归档
+    </button>
+
+    <div class="divider" />
+
+    <button
+      type="button"
+      class="item"
       :class="{ active: activePanel === 'analysis' }"
       title="数据分析"
       @click="emit('open', 'analysis')"

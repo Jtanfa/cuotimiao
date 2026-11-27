@@ -28,6 +28,8 @@ export interface Mistake {
   summary: SummaryItem[];
   /** 是否点击过「我明白啦」 */
   understood: boolean;
+  /** 点击「我明白啦」的时间（本地 ISO 字符串） */
+  understoodAt?: string;
   /** 录入时间（本地 ISO 字符串） */
   createdAt: string;
   /** 摘要最后一次手动更新时间 */
@@ -121,6 +123,7 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "做完代 n=1 验算：S₁=2，公式必须也等于 2。",
       ]),
       understood: true,
+      understoodAt: "2026-11-23T20:05:00",
       createdAt: "2026-11-22T16:22:00",
     },
   ],
@@ -185,6 +188,7 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
         "完形填空先看副词和转折词，它们往往决定选项。",
       ]),
       understood: true,
+      understoodAt: "2026-11-22T09:12:00",
       createdAt: "2026-11-21T15:09:00",
     },
   ],

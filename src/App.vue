@@ -4,6 +4,7 @@ import DesktopBackdrop from "./desktop/DesktopBackdrop.vue";
 import PetWidget from "./pet/PetWidget.vue";
 import ChatPanel from "./chat/ChatPanel.vue";
 import MistakeBookPanel from "./panels/MistakeBookPanel.vue";
+import ArchivePanel from "./panels/ArchivePanel.vue";
 import AnalysisPanel from "./panels/AnalysisPanel.vue";
 import TargetPickerDialog from "./panels/TargetPickerDialog.vue";
 import { usePetState } from "./pet/usePetState";
@@ -23,6 +24,9 @@ const subject = ref<Subject>("数学");
 const petRect = ref({ x: 0, y: 0, w: 460, h: 620 });
 
 const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
+const allMistakes = computed(() =>
+  Object.values(subjectStore.mistakes).flat(),
+);
 const stats = computed(
   () => subjectStore.stats[subject.value] ?? createEmptyStats(subject.value),
 );
@@ -385,6 +389,13 @@ onBeforeUnmount(() => {
     :anchor="petRect"
     :subject="subject"
     :mistakes="mistakes"
+    @close="closePanel"
+  />
+
+  <ArchivePanel
+    :open="activePanel === 'archive'"
+    :anchor="petRect"
+    :mistakes="allMistakes"
     @close="closePanel"
   />
 

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useMockAgent } from "./useMockAgent";
+import {
+  useChatSessions,
+  type ChatConversation,
+} from "./useChatSessions";
 import { useAnchoredPanel } from "../ui/useAnchoredPanel";
 import type { PetMood } from "../pet/lines";
 
@@ -11,11 +14,21 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: []; mood: [mood: PetMood] }>();
 
-const { messages, streaming, send, clear, greet } = useMockAgent((mood) =>
-  emit("mood", mood),
-);
+const {
+  conversations,
+  activeId,
+  messages,
+  streaming,
+  activeStreaming,
+  newConversation,
+  ensureActive,
+  selectConversation,
+  deleteConversation,
+  send,
+} = useChatSessions((mood) => emit("mood", mood));
 
 const draft = ref("");
+const drawerOpen = ref(false);
 const listRef = ref<HTMLDivElement>();
 const inputRef = ref<HTMLTextAreaElement>();
 
@@ -34,13 +47,64 @@ const hasUserMessage = computed(() =>
 );
 
 const statusText = computed(() => {
-  if (streaming.value) return "正在思考…";
+  if (activeStreaming.value) return "正在思考…";
   if (messages.value.length === 0) return "在线 · 随时可以问我";
   return "在线";
 });
 
+const sortedConversations = computed(() =>
+  [...conversations.value].sort((a, b) => b.updatedAt - a.updatedAt),
+);
+
 function isStreamingTail(id: string) {
-  return streaming.value && messages.value[messages.value.length - 1]?.id === id;
+  return (
+    activeStreaming.value &&
+    messages.value[messages.value.length - 1]?.id === id
+  );
+}
+
+function formatConversationTime(ts: number) {
+  const date = new Date(ts);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return `今天 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+}
+
+function previewOf(conversation: ChatConversation) {
+  const last = conversation.messages[conversation.messages.length - 1];
+  if (!last) return "还没有消息";
+  if (last.text) return last.text.replace(/\s+/g, " ").slice(0, 40);
+  return last.tool?.label ?? "新对话";
+}
+
+function startNewConversation() {
+  newConversation();
+  drawerOpen.value = false;
+  draft.value = "";
+  resizeInput();
+  void nextTick(() => {
+    inputRef.value?.focus();
+    scrollToBottom();
+  });
+}
+
+function pickConversation(id: string) {
+  selectConversation(id);
+  drawerOpen.value = false;
+  void nextTick(() => {
+    inputRef.value?.focus();
+    scrollToBottom();
+  });
+}
+
+function removeConversation(id: string) {
+  deleteConversation(id);
+  void nextTick(scrollToBottom);
 }
 
 function submit(preset?: string) {
@@ -48,7 +112,9 @@ function submit(preset?: string) {
   if (!text || streaming.value) return;
   draft.value = "";
   resizeInput();
-  void send(text);
+  void send(text).then(() => {
+    if (!drawerOpen.value) void nextTick(scrollToBottom);
+  });
 }
 
 function resizeInput() {
@@ -69,7 +135,12 @@ function scrollToBottom() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape") emit("close");
+  if (e.key !== "Escape") return;
+  if (drawerOpen.value) {
+    drawerOpen.value = false;
+    return;
+  }
+  emit("close");
 }
 
 function askAbout(card: { stem: string }) {
@@ -85,8 +156,11 @@ watch(
 watch(
   () => props.open,
   async (open) => {
-    if (!open) return;
-    greet("嗨，我是错题喵～ 想查错题、排复习计划，直接跟我说就行。");
+    if (!open) {
+      drawerOpen.value = false;
+      return;
+    }
+    ensureActive();
     await nextTick();
     inputRef.value?.focus();
     scrollToBottom();
@@ -105,6 +179,67 @@ onBeforeUnmount(() => {
 <template>
   <Transition name="panel">
     <section v-if="open" class="chat" :style="panelStyle" @pointerdown.stop>
+      <div
+        class="drawer-scrim"
+        :class="{ show: drawerOpen }"
+        @click="drawerOpen = false"
+      />
+
+      <aside class="drawer" :class="{ open: drawerOpen }">
+        <header class="drawer-head">
+          <div class="drawer-titles">
+            <strong>对话记录</strong>
+            <span>{{ conversations.length }} 个会话</span>
+          </div>
+          <button
+            type="button"
+            class="drawer-close"
+            title="收起对话记录"
+            @click="drawerOpen = false"
+          >
+            ‹
+          </button>
+        </header>
+
+        <button type="button" class="drawer-new" @click="startNewConversation">
+          ＋ 新增对话
+        </button>
+
+        <div v-if="sortedConversations.length === 0" class="drawer-empty">
+          还没有历史对话，聊几句就会记在这里。
+        </div>
+
+        <div v-else class="drawer-list">
+          <div
+            v-for="c in sortedConversations"
+            :key="c.id"
+            class="conv"
+            :class="{ on: c.id === activeId }"
+          >
+            <button
+              type="button"
+              class="conv-main"
+              @click="pickConversation(c.id)"
+            >
+              <span class="conv-title">{{ c.title }}</span>
+              <span class="conv-preview">{{ previewOf(c) }}</span>
+              <span class="conv-meta">
+                {{ formatConversationTime(c.updatedAt) }} ·
+                {{ c.messages.length }} 条
+              </span>
+            </button>
+            <button
+              type="button"
+              class="conv-del"
+              title="删除这段对话"
+              @click.stop="removeConversation(c.id)"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      </aside>
+
       <header class="head">
         <div class="avatar">🐾</div>
         <div class="who">
@@ -113,12 +248,45 @@ onBeforeUnmount(() => {
             <span class="badge">AGENT</span>
           </div>
           <div class="status">
-            <i class="live" :class="{ busy: streaming }" />
+            <i class="live" :class="{ busy: activeStreaming }" />
             {{ statusText }}
           </div>
         </div>
-        <button class="icon-btn" title="刷新对话" @click="clear">⟲</button>
-        <button class="icon-btn" title="关闭" @click="emit('close')">✕</button>
+        <button
+          type="button"
+          class="icon-btn"
+          :class="{ on: drawerOpen }"
+          title="历史对话"
+          @click="drawerOpen = !drawerOpen"
+        >
+          <svg
+            class="hist-ico"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M3 4.5h10M3 8h10M3 11.5h6" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="icon-btn new-btn"
+          title="新增对话"
+          @click="startNewConversation"
+        >
+          ＋
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          title="关闭"
+          @click="emit('close')"
+        >
+          ✕
+        </button>
       </header>
 
       <div ref="listRef" class="list">
@@ -227,6 +395,225 @@ onBeforeUnmount(() => {
   color: #2b3242;
 }
 
+/* 会话记录抽屉 */
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgba(23, 32, 52, 0.16);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.drawer-scrim.show {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: 238px;
+  background: rgba(251, 252, 255, 0.99);
+  border-right: 1px solid rgba(43, 50, 66, 0.08);
+  box-shadow: 14px 0 32px rgba(23, 32, 52, 0.12);
+  transform: translateX(-100%);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawer.open {
+  transform: translateX(0);
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 10px 10px 14px;
+  border-bottom: 1px solid rgba(43, 50, 66, 0.07);
+}
+
+.drawer-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.drawer-titles strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #2b3242;
+}
+
+.drawer-titles span {
+  font-size: 10.5px;
+  color: #a3aab9;
+}
+
+.drawer-close {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding-bottom: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8b93a7;
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.drawer-close:hover {
+  background: rgba(43, 50, 66, 0.07);
+  color: #2b3242;
+}
+
+.drawer-new {
+  margin: 10px 10px 6px;
+  padding: 8px 10px;
+  border: 1px solid rgba(74, 108, 247, 0.2);
+  border-radius: 10px;
+  background: rgba(74, 108, 247, 0.07);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4a6cf7;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.drawer-new:hover {
+  background: rgba(74, 108, 247, 0.13);
+}
+
+.drawer-empty {
+  margin: 18px 14px;
+  padding: 18px 12px;
+  border: 1px dashed rgba(43, 50, 66, 0.14);
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #a3aab9;
+  text-align: center;
+}
+
+.drawer-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(43, 50, 66, 0.16) transparent;
+}
+
+.drawer-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.drawer-list::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(43, 50, 66, 0.14);
+}
+
+.conv {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.conv:hover {
+  background: rgba(43, 50, 66, 0.04);
+}
+
+.conv.on {
+  border-color: rgba(74, 108, 247, 0.18);
+  background: rgba(74, 108, 247, 0.08);
+}
+
+.conv-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 26px 8px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conv-title {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #3a4256;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.conv.on .conv-title {
+  color: #4a6cf7;
+}
+
+.conv-preview {
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #8b93a7;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.conv-meta {
+  font-size: 9.5px;
+  color: #b0b6c2;
+}
+
+.conv-del {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #b0b6c2;
+  font-size: 10px;
+  cursor: pointer;
+  opacity: 0.45;
+  transition:
+    opacity 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.conv:hover .conv-del {
+  opacity: 1;
+}
+
+.conv-del:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: #d95454;
+}
+
 /* 头部 */
 .head {
   display: flex;
@@ -318,6 +705,23 @@ onBeforeUnmount(() => {
 .icon-btn:hover {
   background: rgba(43, 50, 66, 0.07);
   color: #2b3242;
+}
+
+.icon-btn.on {
+  background: rgba(74, 108, 247, 0.1);
+  color: #4a6cf7;
+}
+
+.hist-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.new-btn {
+  padding-bottom: 2px;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
 }
 
 /* 消息列表 */

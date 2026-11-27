@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Live2DStage from "./Live2DStage.vue";
 import PetBubble from "./PetBubble.vue";
 import PetMenu from "./PetMenu.vue";
@@ -25,10 +25,12 @@ const emit = defineEmits<{
   shoot: [];
 }>();
 
-const WIDTH = 460;
-const HEIGHT = 620;
+const WIDTH = 230;
+const HEIGHT = 310;
 
 const stage = ref<InstanceType<typeof Live2DStage>>();
+const menuWrap = ref<HTMLElement>();
+const menuShift = ref(0);
 
 const pos = reactive({ x: 0, y: 0 });
 const dragging = ref(false);
@@ -46,6 +48,30 @@ let dragDepth = 0;
 let hoverTimer: number | undefined;
 
 const menuVisible = computed(() => hovered.value && !moving.value);
+
+/** 桌宠变小后菜单比角色宽，贴边时把菜单往回收，避免被窗口裁掉 */
+function updateMenuShift() {
+  const el = menuWrap.value;
+  if (!el) return;
+  const width = el.offsetWidth;
+  if (!width) return;
+
+  const margin = 12;
+  const currentLeft = pos.x + WIDTH / 2 - width / 2 + menuShift.value;
+  const currentRight = currentLeft + width;
+  let next = menuShift.value;
+  if (currentRight > window.innerWidth - margin) {
+    next += window.innerWidth - margin - currentRight;
+  } else if (currentLeft < margin) {
+    next += margin - currentLeft;
+  }
+  menuShift.value = Math.round(next);
+}
+
+watch(menuVisible, (visible) => {
+  if (visible) void nextTick(updateMenuShift);
+  else menuShift.value = 0;
+});
 
 function onHoverEnter() {
   window.clearTimeout(hoverTimer);
@@ -114,7 +140,10 @@ function onPointerUp(e: PointerEvent) {
   } catch {
     /* 指针已释放或无捕获 */
   }
-  if (moved) return;
+  if (moved) {
+    void nextTick(updateMenuShift);
+    return;
+  }
 
   // 单击立刻响应；260ms 内的第二下算双击
   const now = Date.now();
@@ -175,12 +204,14 @@ onMounted(() => {
   placeInitial();
   window.addEventListener("pointermove", onWindowPointerMove);
   window.addEventListener("resize", clampPos);
+  window.addEventListener("resize", updateMenuShift);
 });
 
 onBeforeUnmount(() => {
   window.clearTimeout(hoverTimer);
   window.removeEventListener("pointermove", onWindowPointerMove);
   window.removeEventListener("resize", clampPos);
+  window.removeEventListener("resize", updateMenuShift);
 });
 </script>
 
@@ -216,7 +247,7 @@ onBeforeUnmount(() => {
     <div class="pet-shadow" />
 
     <Transition name="menu">
-      <div v-if="menuVisible" class="pet-menu-wrap">
+      <div v-if="menuVisible" ref="menuWrap" class="pet-menu-wrap" :style="{ '--menu-shift': `${menuShift}px` }">
         <PetMenu
           :subject="subject"
           :active-panel="activePanel"
@@ -257,7 +288,7 @@ onBeforeUnmount(() => {
 
 .pet-bubble {
   position: absolute;
-  bottom: 492px;
+  bottom: 246px;
   left: 50%;
   z-index: 2;
   transform: translateX(-50%);
@@ -266,10 +297,10 @@ onBeforeUnmount(() => {
 
 .pet-shadow {
   position: absolute;
-  bottom: 8px;
+  bottom: 4px;
   left: 50%;
-  width: 190px;
-  height: 26px;
+  width: 95px;
+  height: 13px;
   transform: translateX(-50%);
   border-radius: 50%;
   background: radial-gradient(
@@ -339,7 +370,7 @@ onBeforeUnmount(() => {
 /* 悬停菜单：角色脚下 */
 .pet-menu-wrap {
   position: absolute;
-  left: 50%;
+  left: calc(50% + var(--menu-shift, 0px));
   bottom: -54px;
   z-index: 4;
   padding-top: 54px;

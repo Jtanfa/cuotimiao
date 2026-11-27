@@ -106,7 +106,9 @@ export function updateMistakeSummary(id: string, summary: SummaryItem[]) {
 /** 用户点击「我明白啦」 */
 export function markUnderstood(id: string) {
   const item = findMistake(id);
-  if (item) item.understood = true;
+  if (!item) return;
+  item.understood = true;
+  if (!item.understoodAt) item.understoodAt = nowLocalIso();
 }
 
 export type { Subject };
