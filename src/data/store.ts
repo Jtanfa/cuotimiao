@@ -60,10 +60,31 @@ export function addSubject(name: string, icon: string) {
     return { ok: false as const, error: "这个科目已经存在" };
   }
 
-  subjectStore.list.push({ id, icon });
+  subjectStore.list.push({ id, icon, chapters: [] });
   subjectStore.mistakes[id] = [];
   subjectStore.stats[id] = createEmptyStats(id);
   return { ok: true as const };
+}
+
+/** 给某个科目新增章节；同名/空名会被拒绝 */
+export function addChapter(subjectId: string, name: string) {
+  const id = name.trim();
+  const subject = subjectStore.list.find((s) => s.id === subjectId);
+  if (!subject) return { ok: false as const, error: "科目不存在" };
+  if (!id) return { ok: false as const, error: "请输入章节名称" };
+  if (id.length > 12) {
+    return { ok: false as const, error: "章节名称最多 12 个字" };
+  }
+  if (subject.chapters.includes(id)) {
+    return { ok: false as const, error: "这个章节已经存在" };
+  }
+
+  subject.chapters.push(id);
+  return { ok: true as const };
+}
+
+export function chaptersOf(subjectId: string): string[] {
+  return subjectStore.list.find((s) => s.id === subjectId)?.chapters ?? [];
 }
 
 function findMistake(id: string) {

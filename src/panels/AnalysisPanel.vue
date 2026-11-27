@@ -164,7 +164,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       <div class="section-head">
         <h4>随机复习</h4>
         <button type="button" class="shuffle" title="换一批" @click="reshuffle">
-          🎲 换一道
+          🎲 换一套
         </button>
       </div>
 
@@ -185,6 +185,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           <div :key="current.id" class="review-body">
             <div class="review-meta">
               <div class="review-tags">
+                <span class="chapter">{{ current.chapter }}</span>
                 <span class="topic">{{ current.topic }}</span>
                 <ProgressBadge :level="progressOf(current)" />
               </div>
@@ -445,6 +446,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   font-weight: 600;
   color: #b7791f;
   background: rgba(245, 158, 11, 0.12);
+}
+
+.chapter {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #4a5266;
+  background: rgba(43, 50, 66, 0.07);
 }
 
 .counter {

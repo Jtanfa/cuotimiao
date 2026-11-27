@@ -6,6 +6,7 @@ import ChatPanel from "./chat/ChatPanel.vue";
 import MistakeBookPanel from "./panels/MistakeBookPanel.vue";
 import AnalysisPanel from "./panels/AnalysisPanel.vue";
 import ScreenshotPanel from "./panels/ScreenshotPanel.vue";
+import TargetPickerDialog from "./panels/TargetPickerDialog.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
 import type { Subject } from "./data/mock";
@@ -30,6 +31,22 @@ const stats = computed(
 const shot = ref<string | null>(null);
 const capturing = ref(false);
 
+interface PendingSubmission {
+  task: number;
+  label: string;
+  source: "drop" | "shot";
+  preview: string | null;
+  objectUrl: string | null;
+  file: File | null;
+}
+
+const pending = ref<PendingSubmission | null>(null);
+const pickerOpen = ref(false);
+const pickerDefaultSubject = ref<Subject>("数学");
+
+const pendingPreview = computed(() => pending.value?.preview ?? null);
+const pendingLabel = computed(() => pending.value?.label ?? "");
+
 const hintVisible = ref(true);
 let hintTimer: number | undefined;
 let chatterTimer: number | undefined;
@@ -43,20 +60,34 @@ let lockTimer: number | undefined;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function acquireTask() {
-  if (processing.value) return 0;
+function cleanupPending() {
+  if (pending.value?.objectUrl) {
+    URL.revokeObjectURL(pending.value.objectUrl);
+  }
+  pending.value = null;
+  pickerOpen.value = false;
+}
 
-  const id = ++activeRun;
-  processing.value = true;
+function armLockTimeout(id: number) {
   window.clearTimeout(lockTimer);
   lockTimer = window.setTimeout(() => {
     if (activeRun !== id) return;
     // 超时视为异常退出：让旧流程失效并解锁
     activeRun += 1;
     processing.value = false;
+    cleanupPending();
     setMood("confused", 1600);
     say("上一道题处理超时，已经解除锁定，可以重新提交啦～", 4600);
   }, PROCESS_TIMEOUT);
+}
+
+/** withTimeout=false 用于先锁住提交位、打开归类框；识别真正开始时再启动超时兜底 */
+function acquireTask(withTimeout = true) {
+  if (processing.value) return 0;
+
+  const id = ++activeRun;
+  processing.value = true;
+  if (withTimeout) armLockTimeout(id);
   return id;
 }
 
@@ -130,16 +161,35 @@ function onDoubleTap() {
   say(pick(LINES.doubleTap));
 }
 
-/** 把一张题目图片送到（目前是 mock 的）识别流程 */
-async function recognize(label: string) {
-  const task = acquireTask();
+/** 打开「科目 · 章节」二级框，锁定提交位 */
+function startSubmission(
+  source: "drop" | "shot",
+  label: string,
+  preview: string | null,
+  objectUrl: string | null,
+  file: File | null = null,
+): boolean {
+  const task = acquireTask(false);
   if (!task) {
     busyFeedback();
-    return;
+    return false;
   }
 
+  pending.value = { task, label, source, preview, objectUrl, file };
+  pickerDefaultSubject.value = subject.value;
+  pickerOpen.value = true;
+  setMood("idle");
+  say("先给这道题选个科目和章节吧～", 2600);
+  return true;
+}
+
+/** 归类完成后走识别流程（锁在提交时已经拿到） */
+async function runRecognition(
+  label: string,
+  target: { subject: string; chapter: string },
+  task: number,
+) {
   hideHint();
-  activePanel.value = null;
 
   try {
     setMood("thinking");
@@ -156,7 +206,10 @@ async function recognize(label: string) {
     if (!isTaskAlive(task)) return;
 
     setMood("happy", 2600);
-    say("识别功能还没接上哦，等后端好了我就能帮你入库啦～", 4200);
+    say(
+      `识别功能还没接上哦，等后端好了我就能把它放进「${target.subject} / ${target.chapter}」啦～`,
+      5200,
+    );
   } catch {
     if (isTaskAlive(task)) {
       setMood("confused", 2000);
@@ -167,8 +220,48 @@ async function recognize(label: string) {
   }
 }
 
+function onTargetConfirm(target: { subject: string; chapter: string }) {
+  const current = pending.value;
+  if (!current) {
+    pickerOpen.value = false;
+    return;
+  }
+  if (!isTaskAlive(current.task)) {
+    cleanupPending();
+    return;
+  }
+
+  const { task, label, objectUrl } = current;
+  if (subjectStore.list.some((s) => s.id === target.subject)) {
+    subject.value = target.subject;
+  }
+
+  pickerOpen.value = false;
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  pending.value = null;
+  activePanel.value = null;
+
+  armLockTimeout(task);
+  void runRecognition(label, target, task);
+}
+
+function onTargetCancel() {
+  const task = pending.value?.task;
+  cleanupPending();
+  if (task) releaseTask(task);
+  setMood("idle");
+}
+
 function onFileDrop(file: File) {
-  void recognize(file.name);
+  if (processing.value) {
+    busyFeedback();
+    return;
+  }
+
+  const url = URL.createObjectURL(file);
+  if (!startSubmission("drop", file.name, url, url, file)) {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** 截图：网页版走 getDisplayMedia，Windows / macOS 由浏览器弹窗选择屏幕 */
@@ -206,7 +299,11 @@ function onShotRetake() {
 
 function onShotRecognize() {
   if (!shot.value) return;
-  void recognize("屏幕截图");
+  if (processing.value) {
+    busyFeedback();
+    return;
+  }
+  startSubmission("shot", "屏幕截图", shot.value, null);
 }
 
 function onChatMood(next: PetMood) {
@@ -249,6 +346,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  cleanupPending();
   window.clearTimeout(hintTimer);
   window.clearTimeout(lockTimer);
   window.clearInterval(chatterTimer);
@@ -306,6 +404,15 @@ onBeforeUnmount(() => {
     @close="closePanel"
     @retake="onShotRetake"
     @recognize="onShotRecognize"
+  />
+
+  <TargetPickerDialog
+    :open="pickerOpen"
+    :preview="pendingPreview"
+    :label="pendingLabel"
+    :default-subject="pickerDefaultSubject"
+    @cancel="onTargetCancel"
+    @confirm="onTargetConfirm"
   />
 
   <Transition name="hint">

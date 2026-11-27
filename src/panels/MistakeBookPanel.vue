@@ -1,8 +1,15 @@
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
-import { markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
+import {
+  addChapter,
+  chaptersOf,
+  markUnderstood,
+  progressOf,
+  updateMistakeSummary,
+} from "../data/store";
 import type { Mistake, Subject } from "../data/mock";
 import { formatMistakeDate } from "../data/time";
 
@@ -14,6 +21,69 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ close: [] }>();
+
+const chapterFilter = ref("全部");
+const addingChapter = ref(false);
+const newChapter = ref("");
+const chapterError = ref("");
+
+const chapters = computed(() => chaptersOf(props.subject));
+
+const chapterOptions = computed(() =>
+  chapters.value.map((name) => ({
+    name,
+    count: props.mistakes.filter((m) => m.chapter === name).length,
+  })),
+);
+
+const visibleMistakes = computed(() =>
+  chapterFilter.value === "全部"
+    ? props.mistakes
+    : props.mistakes.filter((m) => m.chapter === chapterFilter.value),
+);
+
+const subtitle = computed(() =>
+  chapterFilter.value === "全部"
+    ? `共 ${props.mistakes.length} 道 · 按章节整理`
+    : `${chapterFilter.value} · ${visibleMistakes.value.length} 道`,
+);
+
+function selectChapter(name: string) {
+  chapterFilter.value = name;
+}
+
+function startAddChapter() {
+  addingChapter.value = true;
+  newChapter.value = "";
+  chapterError.value = "";
+}
+
+function cancelAddChapter() {
+  addingChapter.value = false;
+  chapterError.value = "";
+}
+
+function submitChapter() {
+  const result = addChapter(props.subject, newChapter.value);
+  if (!result.ok) {
+    chapterError.value = result.error;
+    return;
+  }
+  const name = newChapter.value.trim();
+  chapterFilter.value = name;
+  addingChapter.value = false;
+  newChapter.value = "";
+}
+
+watch(
+  () => props.subject,
+  () => {
+    chapterFilter.value = "全部";
+    addingChapter.value = false;
+    chapterError.value = "";
+  },
+  { flush: "sync" },
+);
 </script>
 
 <template>
@@ -21,7 +91,7 @@ const emit = defineEmits<{ close: [] }>();
     :open="props.open"
     :anchor="props.anchor"
     :title="`${subject}错题本`"
-    :subtitle="`共 ${mistakes.length} 道 · 点开看解析摘要`"
+    :subtitle="subtitle"
     icon="📒"
     tone="blue"
     :width="430"
@@ -32,16 +102,73 @@ const emit = defineEmits<{ close: [] }>();
       <span class="subject-chip">{{ subject }}</span>
     </template>
 
-    <div v-if="mistakes.length === 0" class="empty">
-      <div class="empty-emoji">🍃</div>
-      <p class="empty-title">这个科目还没有错题</p>
-      <p class="empty-sub">把题目图片拖到喵身上，就能录进来啦。</p>
+    <div class="chapter-bar">
+      <button
+        type="button"
+        class="chapter-chip"
+        :class="{ on: chapterFilter === '全部' }"
+        @click="selectChapter('全部')"
+      >
+        全部 <em>{{ mistakes.length }}</em>
+      </button>
+      <button
+        v-for="c in chapterOptions"
+        :key="c.name"
+        type="button"
+        class="chapter-chip"
+        :class="{ on: chapterFilter === c.name }"
+        @click="selectChapter(c.name)"
+      >
+        {{ c.name }} <em>{{ c.count }}</em>
+      </button>
+      <button type="button" class="chapter-chip add" @click="startAddChapter">
+        ＋ 章节
+      </button>
+    </div>
+
+    <Transition name="chapter-form">
+      <div v-if="addingChapter" class="chapter-form">
+        <input
+          v-model="newChapter"
+          type="text"
+          maxlength="12"
+          placeholder="新章节名称，如 圆锥曲线"
+          @keydown.enter.prevent="submitChapter"
+          @keydown.esc.prevent.stop="cancelAddChapter"
+        />
+        <button type="button" class="mini primary" @click="submitChapter">
+          添加
+        </button>
+        <button type="button" class="mini ghost" @click="cancelAddChapter">
+          取消
+        </button>
+        <p v-if="chapterError" class="chapter-error">{{ chapterError }}</p>
+      </div>
+    </Transition>
+
+    <div v-if="visibleMistakes.length === 0" class="empty">
+      <div class="empty-emoji">{{ mistakes.length === 0 ? "🍃" : "📂" }}</div>
+      <p class="empty-title">
+        {{
+          mistakes.length === 0
+            ? "这个科目还没有错题"
+            : `「${chapterFilter}」还没有错题`
+        }}
+      </p>
+      <p class="empty-sub">
+        {{
+          mistakes.length === 0
+            ? "把题目图片拖到喵身上，就能录进来啦。"
+            : "上传题目时选择这个章节，就会出现在这里。"
+        }}
+      </p>
     </div>
 
     <div v-else class="list">
-      <article v-for="m in mistakes" :key="m.id" class="card">
+      <article v-for="m in visibleMistakes" :key="m.id" class="card">
         <div class="card-head">
           <div class="card-title">
+            <span class="chapter-tag">{{ m.chapter }}</span>
             <span class="topic">{{ m.topic }}</span>
             <span class="date">{{ formatMistakeDate(m.createdAt) }}</span>
           </div>
@@ -84,6 +211,126 @@ const emit = defineEmits<{ close: [] }>();
   background: rgba(74, 108, 247, 0.1);
 }
 
+.chapter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.chapter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border: 1px solid rgba(43, 50, 66, 0.1);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 11px;
+  color: #5a6377;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.chapter-chip em {
+  font-style: normal;
+  font-size: 9.5px;
+  color: #a3aab9;
+}
+
+.chapter-chip:hover {
+  background: rgba(43, 50, 66, 0.04);
+}
+
+.chapter-chip.on {
+  border-color: rgba(74, 108, 247, 0.4);
+  background: rgba(74, 108, 247, 0.08);
+  color: #4a6cf7;
+  font-weight: 600;
+}
+
+.chapter-chip.on em {
+  color: #4a6cf7;
+}
+
+.chapter-chip.add {
+  border-style: dashed;
+  border-color: rgba(74, 108, 247, 0.35);
+  background: rgba(74, 108, 247, 0.04);
+  color: #4a6cf7;
+}
+
+.chapter-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(74, 108, 247, 0.12);
+  background: rgba(74, 108, 247, 0.04);
+}
+
+.chapter-form input {
+  flex: 1;
+  min-width: 140px;
+  padding: 6px 8px;
+  border: 1px solid rgba(43, 50, 66, 0.12);
+  border-radius: 7px;
+  outline: 0;
+  background: #fff;
+  font: inherit;
+  font-size: 11.5px;
+  color: #2b3242;
+}
+
+.chapter-form input:focus {
+  border-color: #4a6cf7;
+  box-shadow: 0 0 0 2px rgba(74, 108, 247, 0.1);
+}
+
+.mini {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.mini.primary {
+  border: 0;
+  background: #4a6cf7;
+  color: #fff;
+  font-weight: 600;
+}
+
+.mini.ghost {
+  border: 1px solid rgba(43, 50, 66, 0.12);
+  background: #fff;
+  color: #6b7387;
+}
+
+.chapter-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 10px;
+  color: #d95454;
+}
+
+.chapter-form-enter-active,
+.chapter-form-leave-active {
+  transition: opacity 0.16s ease, transform 0.18s ease;
+}
+
+.chapter-form-enter-from,
+.chapter-form-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
 .list {
   display: flex;
   flex-direction: column;
@@ -109,8 +356,19 @@ const emit = defineEmits<{ close: [] }>();
 .card-title {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
+}
+
+.chapter-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #4a6cf7;
+  background: rgba(74, 108, 247, 0.09);
 }
 
 .topic {
