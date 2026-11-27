@@ -1,0 +1,579 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import FloatingPanel from "../ui/FloatingPanel.vue";
+import SummaryEditor from "./SummaryEditor.vue";
+import { updateMistakeSummary } from "../data/store";
+import {
+  WEEK_LABELS,
+  questionImage,
+  type Mistake,
+  type Subject,
+  type SubjectStat,
+} from "../data/mock";
+
+const props = defineProps<{
+  open: boolean;
+  anchor: { x: number; y: number; w: number; h: number };
+  subject: Subject;
+  mistakes: Mistake[];
+  stats: SubjectStat;
+}>();
+
+const emit = defineEmits<{ close: [] }>();
+
+const index = ref(0);
+const order = ref<number[]>([]);
+const dir = ref<1 | -1>(1);
+
+const total = computed(() => props.mistakes.length);
+
+const current = computed<Mistake | undefined>(() => {
+  const i = order.value[index.value] ?? index.value;
+  return props.mistakes[i];
+});
+
+const image = computed(() =>
+  current.value ? questionImage(current.value) : "",
+);
+
+const todayIndex = (new Date().getDay() + 6) % 7;
+const weekMax = computed(() => Math.max(1, ...props.stats.weekly));
+
+function shuffle() {
+  const next = props.mistakes.map((_, i) => i);
+  for (let i = next.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [next[i], next[j]] = [next[j], next[i]];
+  }
+  order.value = next;
+  index.value = 0;
+  dir.value = 1;
+}
+
+function go(step: 1 | -1) {
+  if (total.value <= 1) return;
+  dir.value = step;
+  index.value = (index.value + step + total.value) % total.value;
+}
+
+function reshuffle() {
+  shuffle();
+}
+
+function onKeydown(e: KeyboardEvent) {
+  const target = e.target as HTMLElement | null;
+  // 正在编辑摘要（输入框里用方向键移动光标）时不要切换卡片
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  if (e.key === "ArrowLeft") go(-1);
+  else if (e.key === "ArrowRight") go(1);
+}
+
+watch(
+  () => [props.open, props.subject, props.mistakes] as const,
+  ([open]) => {
+    if (open) shuffle();
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.open,
+  (open) => {
+    if (open) window.addEventListener("keydown", onKeydown);
+    else window.removeEventListener("keydown", onKeydown);
+  },
+);
+
+onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+</script>
+
+<template>
+  <FloatingPanel
+    :open="props.open"
+    :anchor="props.anchor"
+    :title="`${subject}错题分析`"
+    subtitle="数据概览 · 随机复习"
+    icon="📊"
+    tone="amber"
+    :width="440"
+    :height="700"
+    @close="emit('close')"
+  >
+    <template #actions>
+      <span class="subject-chip">{{ subject }}</span>
+    </template>
+
+    <!-- 数字概览 -->
+    <div class="stats">
+      <div class="stat today">
+        <span class="stat-label">今日新增</span>
+        <div class="stat-value">
+          <b>{{ stats.todayNew }}</b><em>道</em>
+        </div>
+      </div>
+      <div class="stat total">
+        <span class="stat-label">历史问题数</span>
+        <div class="stat-value">
+          <b>{{ stats.total }}</b><em>道</em>
+        </div>
+      </div>
+      <div class="stat week">
+        <span class="stat-label">本周复习</span>
+        <div class="stat-value">
+          <b>{{ stats.weekReviewed }}</b><em>次</em>
+        </div>
+      </div>
+    </div>
+
+    <!-- 周报 -->
+    <section class="week-card">
+      <div class="section-head">
+        <h4>近 7 天复习</h4>
+        <span>共 {{ stats.weekly.reduce((a, b) => a + b, 0) }} 次</span>
+      </div>
+      <div class="chart">
+        <div
+          v-for="(v, i) in stats.weekly"
+          :key="i"
+          class="bar-col"
+          :class="{ today: i === todayIndex }"
+        >
+          <span class="bar-count">{{ v }}</span>
+          <div class="bar-track">
+            <div
+              class="bar"
+              :style="{ height: `${Math.max(6, (v / weekMax) * 100)}%` }"
+            />
+          </div>
+          <span class="bar-day">{{ WEEK_LABELS[i] }}</span>
+        </div>
+      </div>
+      <p class="note">{{ stats.note }}</p>
+    </section>
+
+    <!-- 随机复习 -->
+    <section class="review">
+      <div class="section-head">
+        <h4>随机复习</h4>
+        <button type="button" class="shuffle" title="换一批" @click="reshuffle">
+          🎲 换一道
+        </button>
+      </div>
+
+      <div v-if="!current" class="review-empty">这个科目还没有错题可以复习。</div>
+
+      <div v-else class="review-card">
+        <button
+          type="button"
+          class="nav prev"
+          title="上一道"
+          :disabled="total <= 1"
+          @click="go(-1)"
+        >
+          ‹
+        </button>
+
+        <Transition :name="dir === 1 ? 'slide-next' : 'slide-prev'" mode="out-in">
+          <div :key="current.id" class="review-body">
+            <div class="review-meta">
+              <span class="topic">{{ current.topic }}</span>
+              <span class="counter">{{ index + 1 }} / {{ total }}</span>
+            </div>
+
+            <p class="question">{{ current.stem }}</p>
+
+            <figure class="shot">
+              <img :src="image" alt="题目图片" draggable="false" />
+            </figure>
+
+            <div class="answer wrong">
+              <span class="answer-label">我的答案</span>
+              <span class="answer-text">{{ current.myAnswer }}</span>
+            </div>
+            <div class="answer right">
+              <span class="answer-label">正确答案</span>
+              <span class="answer-text">{{ current.correctAnswer }}</span>
+            </div>
+
+            <SummaryEditor
+              :key="current.id"
+              :items="current.summary"
+              tone="amber"
+              @save="updateMistakeSummary(current.id, $event)"
+            />
+          </div>
+        </Transition>
+
+        <button
+          type="button"
+          class="nav next"
+          title="下一道"
+          :disabled="total <= 1"
+          @click="go(1)"
+        >
+          ›
+        </button>
+      </div>
+    </section>
+  </FloatingPanel>
+</template>
+
+<style scoped>
+.subject-chip {
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b7791f;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+/* 数字概览 */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.stat {
+  padding: 10px 11px;
+  border-radius: 13px;
+  background: #fff;
+  border: 1px solid rgba(43, 50, 66, 0.07);
+  box-shadow: 0 2px 8px rgba(23, 32, 52, 0.04);
+}
+
+.stat-label {
+  font-size: 10.5px;
+  color: #8b93a7;
+}
+
+.stat-value {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  margin-top: 3px;
+}
+
+.stat-value b {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.stat-value em {
+  font-size: 10.5px;
+  font-style: normal;
+  color: #a3aab9;
+}
+
+.stat.today .stat-value b {
+  color: #4a6cf7;
+}
+
+.stat.total .stat-value b {
+  color: #7c5cf7;
+}
+
+.stat.week .stat-value b {
+  color: #199a58;
+}
+
+/* 周报 */
+.week-card {
+  margin-top: 12px;
+  padding: 12px 13px 11px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid rgba(43, 50, 66, 0.07);
+  box-shadow: 0 2px 8px rgba(23, 32, 52, 0.04);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #2b3242;
+}
+
+.section-head > span {
+  font-size: 10.5px;
+  color: #a3aab9;
+}
+
+.chart {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.bar-count {
+  font-size: 9.5px;
+  color: #a3aab9;
+}
+
+.bar-track {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 62px;
+  border-radius: 6px;
+  background: rgba(74, 108, 247, 0.06);
+  overflow: hidden;
+}
+
+.bar {
+  width: 100%;
+  border-radius: 6px 6px 3px 3px;
+  background: linear-gradient(180deg, #9db6ff, #6d8cfb);
+  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bar-col.today .bar {
+  background: linear-gradient(180deg, #ffc46b, #f59e0b);
+}
+
+.bar-col.today .bar-count,
+.bar-col.today .bar-day {
+  color: #b7791f;
+  font-weight: 700;
+}
+
+.bar-day {
+  font-size: 10px;
+  color: #8b93a7;
+}
+
+.note {
+  margin: 10px 0 0;
+  padding-top: 9px;
+  border-top: 1px dashed rgba(43, 50, 66, 0.1);
+  font-size: 11px;
+  line-height: 1.65;
+  color: #8b93a7;
+}
+
+/* 随机复习 */
+.review {
+  margin-top: 12px;
+}
+
+.shuffle {
+  padding: 4px 9px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.08);
+  font-size: 10.5px;
+  color: #b7791f;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.shuffle:hover {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.shuffle:active {
+  transform: scale(0.95);
+}
+
+.review-card {
+  position: relative;
+  margin-top: 9px;
+  padding: 0 26px;
+}
+
+.review-body {
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid rgba(43, 50, 66, 0.08);
+  box-shadow: 0 2px 8px rgba(23, 32, 52, 0.05);
+}
+
+.review-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topic {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #b7791f;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.counter {
+  font-size: 10.5px;
+  color: #a3aab9;
+}
+
+.question {
+  margin: 9px 0 10px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.7;
+  color: #2b3242;
+}
+
+.shot {
+  margin: 0 0 11px;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(43, 50, 66, 0.08);
+  background: #fffdf7;
+}
+
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.answer {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.answer.wrong {
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.answer.right {
+  background: rgba(34, 197, 94, 0.07);
+}
+
+.answer-label {
+  flex: none;
+  width: 52px;
+  font-weight: 600;
+}
+
+.answer.wrong .answer-label {
+  color: #d95454;
+}
+
+.answer.right .answer-label {
+  color: #199a58;
+}
+
+.answer-text {
+  color: #4a5266;
+  word-break: break-word;
+}
+
+.nav {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding-bottom: 2px;
+  border: 1px solid rgba(43, 50, 66, 0.1);
+  border-radius: 50%;
+  background: #fff;
+  color: #4a5266;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transform: translateY(-50%);
+  box-shadow: 0 4px 12px rgba(23, 32, 52, 0.14);
+  transition: background 0.15s ease, transform 0.15s ease, color 0.15s ease;
+}
+
+.nav:hover:not(:disabled) {
+  background: #2b3242;
+  color: #fff;
+}
+
+.nav:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.nav.prev {
+  left: 0;
+}
+
+.nav.next {
+  right: 0;
+}
+
+.review-empty {
+  margin-top: 9px;
+  padding: 22px;
+  border-radius: 14px;
+  border: 1px dashed rgba(43, 50, 66, 0.16);
+  font-size: 12px;
+  color: #8b93a7;
+  text-align: center;
+}
+
+/* 卡片切换动画 */
+.slide-next-enter-active,
+.slide-next-leave-active,
+.slide-prev-enter-active,
+.slide-prev-leave-active {
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.slide-next-enter-from {
+  opacity: 0;
+  transform: translateX(18px);
+}
+
+.slide-next-leave-to {
+  opacity: 0;
+  transform: translateX(-18px);
+}
+
+.slide-prev-enter-from {
+  opacity: 0;
+  transform: translateX(-18px);
+}
+
+.slide-prev-leave-to {
+  opacity: 0;
+  transform: translateX(18px);
+}
+</style>

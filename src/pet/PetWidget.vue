@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Live2DStage from "./Live2DStage.vue";
 import PetBubble from "./PetBubble.vue";
+import PetMenu from "./PetMenu.vue";
 import type { PetMood } from "./lines";
+import type { PanelName } from "../ui/types";
+import type { Subject } from "../data/mock";
 
 const props = defineProps<{
   mood: PetMood;
   bubble: string;
+  subject: Subject;
+  activePanel: PanelName;
 }>();
 
 const emit = defineEmits<{
@@ -14,6 +19,9 @@ const emit = defineEmits<{
   doubleTap: [];
   fileDrop: [file: File];
   rect: [rect: { x: number; y: number; w: number; h: number }];
+  openPanel: [panel: Exclude<PanelName, null>];
+  subject: [subject: Subject];
+  shoot: [];
 }>();
 
 const WIDTH = 460;
@@ -24,6 +32,8 @@ const stage = ref<InstanceType<typeof Live2DStage>>();
 const pos = reactive({ x: 0, y: 0 });
 const dragging = ref(false);
 const dropActive = ref(false);
+const hovered = ref(false);
+const moving = ref(false);
 
 let startX = 0;
 let startY = 0;
@@ -32,6 +42,21 @@ let originY = 0;
 let moved = false;
 let lastTapAt = 0;
 let dragDepth = 0;
+let hoverTimer: number | undefined;
+
+const menuVisible = computed(() => hovered.value && !moving.value);
+
+function onHoverEnter() {
+  window.clearTimeout(hoverTimer);
+  if (!dragging.value) hovered.value = true;
+}
+
+function onHoverLeave() {
+  window.clearTimeout(hoverTimer);
+  hoverTimer = window.setTimeout(() => {
+    hovered.value = false;
+  }, 160);
+}
 
 function clampPos() {
   const maxX = window.innerWidth - 160;
@@ -53,6 +78,7 @@ function emitRect() {
 function onPointerDown(e: PointerEvent) {
   if (e.button !== 0) return;
   dragging.value = true;
+  moving.value = false;
   moved = false;
   startX = e.clientX;
   startY = e.clientY;
@@ -69,7 +95,10 @@ function onPointerMove(e: PointerEvent) {
   if (!dragging.value) return;
   const dx = e.clientX - startX;
   const dy = e.clientY - startY;
-  if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+  if (Math.abs(dx) + Math.abs(dy) > 6) {
+    moved = true;
+    moving.value = true;
+  }
   pos.x = originX + dx;
   pos.y = originY + dy;
   clampPos();
@@ -78,6 +107,7 @@ function onPointerMove(e: PointerEvent) {
 function onPointerUp(e: PointerEvent) {
   if (!dragging.value) return;
   dragging.value = false;
+  moving.value = false;
   try {
     (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
   } catch {
@@ -147,6 +177,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.clearTimeout(hoverTimer);
   window.removeEventListener("pointermove", onWindowPointerMove);
   window.removeEventListener("resize", clampPos);
 });
@@ -157,6 +188,8 @@ onBeforeUnmount(() => {
     class="pet-widget"
     :class="[`is-${mood}`, { 'is-dragging': dragging, 'is-drop': dropActive }]"
     :style="{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${WIDTH}px`, height: `${HEIGHT}px` }"
+    @pointerenter="onHoverEnter"
+    @pointerleave="onHoverLeave"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -175,6 +208,18 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="pet-shadow" />
+
+    <Transition name="menu">
+      <div v-if="menuVisible" class="pet-menu-wrap">
+        <PetMenu
+          :subject="subject"
+          :active-panel="activePanel"
+          @open="emit('openPanel', $event)"
+          @subject="emit('subject', $event)"
+          @shoot="emit('shoot')"
+        />
+      </div>
+    </Transition>
 
     <Transition name="ring">
       <div v-if="dropActive" class="drop-ring">
@@ -205,7 +250,7 @@ onBeforeUnmount(() => {
 
 .pet-bubble {
   position: absolute;
-  top: 0;
+  bottom: 492px;
   left: 50%;
   z-index: 2;
   transform: translateX(-50%);
@@ -234,6 +279,27 @@ onBeforeUnmount(() => {
 .is-dragging .pet-shadow {
   transform: translateX(-50%) scale(0.78);
   opacity: 0.6;
+}
+
+/* 悬停菜单：角色脚下 */
+.pet-menu-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: -54px;
+  z-index: 4;
+  padding-top: 54px;
+  transform: translateX(-50%);
+}
+
+.menu-enter-active,
+.menu-leave-active {
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.menu-enter-from,
+.menu-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-6px) scale(0.96);
 }
 
 /* 状态动画 */

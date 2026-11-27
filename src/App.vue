@@ -1,16 +1,32 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import DesktopBackdrop from "./desktop/DesktopBackdrop.vue";
 import PetWidget from "./pet/PetWidget.vue";
-import PetControls from "./pet/PetControls.vue";
 import ChatPanel from "./chat/ChatPanel.vue";
+import MistakeBookPanel from "./panels/MistakeBookPanel.vue";
+import AnalysisPanel from "./panels/AnalysisPanel.vue";
+import ScreenshotPanel from "./panels/ScreenshotPanel.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
+import { STATS, type Subject } from "./data/mock";
+import { mistakeStore } from "./data/store";
+import {
+  captureScreen,
+  screenshotErrorText,
+} from "./desktop/screenshot";
+import type { PanelName } from "./ui/types";
 
 const { mood, bubble, say, setMood } = usePetState();
 
-const chatOpen = ref(false);
+const activePanel = ref<PanelName>(null);
+const subject = ref<Subject>("数学");
 const petRect = ref({ x: 0, y: 0, w: 460, h: 620 });
+
+const mistakes = computed(() => mistakeStore[subject.value]);
+const stats = computed(() => STATS[subject.value]);
+
+const shot = ref<string | null>(null);
+const capturing = ref(false);
 
 const hintVisible = ref(true);
 let hintTimer: number | undefined;
@@ -26,16 +42,43 @@ function hideHint() {
 
 function openChat() {
   hideHint();
-  chatOpen.value = true;
+  activePanel.value = "chat";
 }
 
 function closeChat() {
-  chatOpen.value = false;
+  activePanel.value = null;
   setMood("idle");
+}
+
+function closePanel() {
+  activePanel.value = null;
+  setMood("idle");
+}
+
+function togglePanel(name: Exclude<PanelName, null>) {
+  hideHint();
+  activePanel.value = activePanel.value === name ? null : name;
+  if (activePanel.value === null) setMood("idle");
+}
+
+function changeSubject(next: Subject) {
+  if (next === subject.value) return;
+  subject.value = next;
+  hideHint();
+  setMood("happy", 1400);
+  say(`切到「${next}」啦，错题都重新整理好了～`, 2600);
 }
 
 function onTap() {
   hideHint();
+
+  // 再点一次桌宠收起聊天
+  if (activePanel.value === "chat") {
+    activePanel.value = null;
+    setMood("idle");
+    return;
+  }
+
   openChat();
   setMood("happy", 1200);
   say(pick(LINES.tap), 2400);
@@ -47,10 +90,12 @@ function onDoubleTap() {
   say(pick(LINES.doubleTap));
 }
 
-async function onFileDrop(file: File) {
+/** 把一张题目图片送到（目前是 mock 的）识别流程 */
+async function recognize(label: string) {
   if (busy) return;
   busy = true;
   hideHint();
+  activePanel.value = null;
 
   setMood("thinking");
   say(pick(LINES.drop), 1500);
@@ -59,7 +104,7 @@ async function onFileDrop(file: File) {
   say(pick(LINES.thinking), 1600);
   await wait(1700);
 
-  say(`这张「${file.name}」看起来是道题……`, 2200);
+  say(`这张「${label}」看起来是道题……`, 2200);
   await wait(2200);
 
   setMood("happy", 2600);
@@ -67,20 +112,45 @@ async function onFileDrop(file: File) {
   busy = false;
 }
 
+function onFileDrop(file: File) {
+  void recognize(file.name);
+}
+
+/** 截图：网页版走 getDisplayMedia，Windows / macOS 由浏览器弹窗选择屏幕 */
+async function onScreenshot() {
+  if (capturing.value) return;
+  capturing.value = true;
+  hideHint();
+  setMood("thinking");
+  say("准备截图…在弹出的窗口里选题目所在的屏幕或窗口", 3200);
+
+  try {
+    const result = await captureScreen();
+    shot.value = result.dataUrl;
+    activePanel.value = "shot";
+    setMood("happy", 1400);
+    say("截好啦，看看是不是这道题？", 2600);
+  } catch (err) {
+    setMood("confused", 2000);
+    say(screenshotErrorText(err), 6200);
+  } finally {
+    capturing.value = false;
+  }
+}
+
+function onShotRetake() {
+  void onScreenshot();
+}
+
+function onShotRecognize() {
+  if (!shot.value) return;
+  void recognize("屏幕截图");
+}
+
 function onChatMood(next: PetMood) {
   if (next === "thinking") setMood("thinking");
   else if (next === "happy") setMood("happy", 1600);
   else setMood(next);
-}
-
-function onChangeMood(next: PetMood) {
-  hideHint();
-  setMood(next);
-  if (next === "sleeping") say(pick(LINES.sleep), 4000);
-  else if (next === "thinking") say(pick(LINES.thinking));
-  else if (next === "happy") say(pick(LINES.happy));
-  else if (next === "confused") say(pick(LINES.confused));
-  else say(pick(LINES.idle));
 }
 
 function preventDefault(e: Event) {
@@ -102,7 +172,7 @@ onMounted(() => {
   }, 12_000);
 
   chatterTimer = window.setInterval(() => {
-    if (!chatOpen.value && mood.value === "idle" && !bubble.value && !busy) {
+    if (activePanel.value === null && mood.value === "idle" && !bubble.value && !busy) {
       say(pick(LINES.idle), 3600);
     }
   }, 22_000);
@@ -125,25 +195,52 @@ onBeforeUnmount(() => {
   <PetWidget
     :mood="mood"
     :bubble="bubble"
+    :subject="subject"
+    :active-panel="activePanel"
     @tap="onTap"
     @double-tap="onDoubleTap"
     @file-drop="onFileDrop"
     @rect="petRect = $event"
+    @open-panel="togglePanel"
+    @subject="changeSubject"
+    @shoot="onScreenshot"
   />
 
   <ChatPanel
-    :open="chatOpen"
+    :open="activePanel === 'chat'"
     :anchor="petRect"
     @close="closeChat"
     @mood="onChatMood"
   />
 
-  <Transition name="fade">
-    <PetControls v-if="!chatOpen" :mood="mood" @change="onChangeMood" />
-  </Transition>
+  <MistakeBookPanel
+    :open="activePanel === 'book'"
+    :anchor="petRect"
+    :subject="subject"
+    :mistakes="mistakes"
+    @close="closePanel"
+  />
+
+  <AnalysisPanel
+    :open="activePanel === 'analysis'"
+    :anchor="petRect"
+    :subject="subject"
+    :mistakes="mistakes"
+    :stats="stats"
+    @close="closePanel"
+  />
+
+  <ScreenshotPanel
+    :open="activePanel === 'shot'"
+    :anchor="petRect"
+    :image="shot"
+    @close="closePanel"
+    @retake="onShotRetake"
+    @recognize="onShotRecognize"
+  />
 
   <Transition name="hint">
-    <div v-if="hintVisible && !chatOpen" class="hint">
+    <div v-if="hintVisible && activePanel === null" class="hint">
       点我聊天，或把一张题目图片拖到我身上 ✨
     </div>
   </Transition>
@@ -176,15 +273,5 @@ onBeforeUnmount(() => {
 .hint-leave-to {
   opacity: 0;
   transform: translateX(-50%) translateY(-8px);
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
 }
 </style>

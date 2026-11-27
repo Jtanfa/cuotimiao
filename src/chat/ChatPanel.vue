@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useMockAgent } from "./useMockAgent";
+import { useAnchoredPanel } from "../ui/useAnchoredPanel";
 import type { PetMood } from "../pet/lines";
 
 const props = defineProps<{
@@ -17,38 +18,13 @@ const { messages, streaming, send, clear, greet } = useMockAgent((mood) =>
 const draft = ref("");
 const listRef = ref<HTMLDivElement>();
 const inputRef = ref<HTMLTextAreaElement>();
-const viewport = ref({ w: window.innerWidth, h: window.innerHeight });
 
-const PANEL_W = 396;
-const PANEL_H = 566;
-
-const compact = computed(() => viewport.value.w < 920);
-
-const panelStyle = computed(() => {
-  const { w: vw, h: vh } = viewport.value;
-  const a = props.anchor;
-  const width = compact.value ? Math.min(520, vw - 32) : PANEL_W;
-  const height = Math.max(380, Math.min(PANEL_H, vh - 96));
-
-  let left: number;
-  if (compact.value) {
-    left = (vw - width) / 2;
-  } else {
-    // 默认贴在宠物左侧；左边放不下就翻到右边
-    left = a.x + a.w / 2 - 172 - width;
-    if (left < 16) left = a.x + a.w / 2 + 172;
-    left = Math.max(16, Math.min(left, vw - width - 16));
-  }
-
-  let top = a.y + a.h - height - 34;
-  top = Math.max(48, Math.min(top, vh - height - 16));
-
-  return {
-    left: `${Math.round(left)}px`,
-    top: `${Math.round(top)}px`,
-    width: `${Math.round(width)}px`,
-    height: `${Math.round(height)}px`,
-  };
+const { panelStyle } = useAnchoredPanel({
+  anchor: () => props.anchor,
+  width: 396,
+  height: 566,
+  minHeight: 380,
+  compactWidth: 520,
 });
 
 const suggests = ["今天复习什么？", "找找导数的错题", "帮我排个计划"];
@@ -96,10 +72,6 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === "Escape") emit("close");
 }
 
-function onResize() {
-  viewport.value = { w: window.innerWidth, h: window.innerHeight };
-}
-
 function askAbout(card: { stem: string }) {
   submit(`帮我讲讲这道题：${card.stem.slice(0, 14)}…`);
 }
@@ -122,12 +94,10 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener("resize", onResize);
   window.addEventListener("keydown", onKeydown);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("resize", onResize);
   window.removeEventListener("keydown", onKeydown);
 });
 </script>
@@ -147,7 +117,7 @@ onBeforeUnmount(() => {
             {{ statusText }}
           </div>
         </div>
-        <button class="icon-btn" title="新对话" @click="clear">⟲</button>
+        <button class="icon-btn" title="刷新对话" @click="clear">⟲</button>
         <button class="icon-btn" title="关闭" @click="emit('close')">✕</button>
       </header>
 
@@ -331,16 +301,16 @@ onBeforeUnmount(() => {
 }
 
 .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   flex: none;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 9px;
+  border-radius: 11px;
   background: transparent;
   color: #8b93a7;
-  font-size: 13px;
+  font-size: 16px;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }

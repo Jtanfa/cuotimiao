@@ -29,11 +29,13 @@
 
 ```
 src/            前端（Vue 3 + TS）
-  pet/          Live2D 桌宠、气泡
-  chat/         Agent 聊天窗（点击桌宠弹出）
-  desktop/      桌面背景（浏览器预览用）
-  panel/        错题本、详情、复习、统计
-  api/          全部 HTTP 请求封装
+  pet/          Live2D 桌宠、气泡、悬停功能条
+  chat/         Agent 聊天窗（点击桌宠显示 / 收起）
+  panels/       错题本、错题分析、截图预览
+  ui/           浮窗定位与通用浮窗组件
+  desktop/      桌面背景、截图封装
+  data/         科目 / 错题 / 统计 mock 数据
+  api/          全部 HTTP 请求封装（待建）
 src-tauri/      Rust 壳
 backend/        Python 服务端（待建）
 ```
@@ -42,12 +44,25 @@ backend/        Python 服务端（待建）
 
 浏览器里已经能跑起来一个纯视觉、零后端的桌宠：
 
-- 待机呼吸 / 眨眼 / 视线跟随鼠标
-- 点击桌宠 → 弹出 Trae 风格 Agent 聊天窗（工具步骤、错题卡片、打字机回复）
+- 待机呼吸 / 眨眼 / 视线跟随鼠标；模型等比缩放、底部对齐
+- 点击桌宠显示 / 收起 Trae 风格 Agent 聊天窗（工具步骤、错题卡片、打字机回复）
+- 鼠标悬停桌宠 → 脚下出现功能条：错题本、切换科目、错题分析、截图
+- 错题本：按科目列出错题，我的答案 / 正确答案 / 摘要，摘要支持手动编辑
+- 错题分析：今日新增、历史问题数、近 7 天周报 + 随机复习卡片（左右切换、题目图片、答案、摘要）
+- 截图：网页版走 `getDisplayMedia`，Windows / macOS 都可用；成功后先预览再进入识别流程
 - 拖动、双击、把图片拖到桌宠身上走假识别流程
 - 状态：待机 / 思考 / 开心 / 困惑 / 睡觉
 
-聊天内容目前是本地 mock（`src/chat/useMockAgent.ts`），接后端时替换 `send()` 即可。
+聊天内容目前是本地 mock（`src/chat/useMockAgent.ts`），错题与统计是 `src/data/mock.ts`，接后端时分别替换 `send()` 和数据源即可。
+
+### 截图在桌面端的适配
+
+网页版实现集中在 `src/desktop/screenshot.ts`，失败提示也按平台区分：
+
+- **macOS**：首次截图需要在「系统设置 → 隐私与安全性 → 屏幕录制」里授权；
+- **Windows**：由浏览器/WebView 弹出屏幕或窗口选择框。
+
+打包成 Tauri 后，如果目标 WebView 不支持 `getDisplayMedia`，把 `captureScreen()` 换成 Rust 侧截图命令即可（macOS 用 ScreenCaptureKit，Windows 用 Windows.Graphics.Capture），上层预览 / 识别流程不用改。
 
 ## 环境要求
 
