@@ -183,15 +183,14 @@ function startSubmission(
   say(
     preview
       ? "先给这道题选个科目和章节吧～"
-      : "点下面的截图按钮，把题目截下来吧～",
+      : "点下面的加号，把题目截下来吧～",
     2600,
   );
   return true;
 }
 
-/** 归类完成后走识别流程（锁在提交时已经拿到） */
+/** 归类完成后后台处理，处理完再让桌宠提示 */
 async function runRecognition(
-  label: string,
   target: { subject: string; chapter: string },
   task: number,
 ) {
@@ -199,21 +198,12 @@ async function runRecognition(
 
   try {
     setMood("thinking");
-    say(pick(LINES.drop), 1500);
-    await wait(1500);
-    if (!isTaskAlive(task)) return;
-
-    say(pick(LINES.thinking), 1600);
-    await wait(1700);
-    if (!isTaskAlive(task)) return;
-
-    say(`这张「${label}」看起来是道题……`, 2200);
-    await wait(2200);
+    await wait(2600);
     if (!isTaskAlive(task)) return;
 
     setMood("happy", 2600);
     say(
-      `识别功能还没接上哦，等后端好了我就能把它放进「${target.subject} / ${target.chapter}」啦～`,
+      `处理完成～这道题已归到「${target.subject} / ${target.chapter}」，等后端接上后就会自动入库。`,
       5200,
     );
   } catch {
@@ -238,7 +228,7 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
   }
   if (!current.preview) return;
 
-  const { task, label, objectUrl } = current;
+  const { task, objectUrl } = current;
   if (subjectStore.list.some((s) => s.id === target.subject)) {
     subject.value = target.subject;
   }
@@ -249,7 +239,7 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
   activePanel.value = null;
 
   armLockTimeout(task);
-  void runRecognition(label, target, task);
+  void runRecognition(target, task);
 }
 
 function onTargetCancel() {

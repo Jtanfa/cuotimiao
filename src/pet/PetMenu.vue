@@ -21,17 +21,8 @@ const root = ref<HTMLElement>();
 
 const adding = ref(false);
 const newName = ref("");
-const newIcon = ref("📚");
 const addError = ref("");
 const nameInput = ref<HTMLInputElement>();
-
-const ADD_ICONS = ["📚", "🧬", "🌍", "🎨", "💻", "🎵", "⚽", "📝"];
-
-const current = () =>
-  subjectStore.list.find((s) => s.id === props.subject) ?? {
-    id: props.subject,
-    icon: "📚",
-  };
 
 function togglePicker() {
   pickerOpen.value = !pickerOpen.value;
@@ -45,7 +36,6 @@ function choose(id: Subject) {
 function startAdd() {
   adding.value = true;
   newName.value = "";
-  newIcon.value = ADD_ICONS[0];
   addError.value = "";
   void nextTick(() => {
     window.setTimeout(() => nameInput.value?.focus(), 0);
@@ -58,7 +48,7 @@ function cancelAdd() {
 }
 
 function submitAdd() {
-  const result = addSubject(newName.value, newIcon.value);
+  const result = addSubject(newName.value, "📚");
   if (!result.ok) {
     addError.value = result.error;
     return;
@@ -100,19 +90,7 @@ onBeforeUnmount(() =>
     @pointercancel.stop
     @click.stop
   >
-    <button
-      type="button"
-      class="item"
-      :class="{ active: activePanel === 'book' }"
-      title="错题本"
-      @click="emit('open', 'book')"
-    >
-      <span class="ico">📒</span>
-      错题本
-    </button>
-
-    <div class="divider" />
-
+    <div class="subject-wrap">
     <button
       type="button"
       class="item subject"
@@ -120,37 +98,9 @@ onBeforeUnmount(() =>
       title="切换科目"
       @click="togglePicker"
     >
-      <span class="ico">{{ current().icon }}</span>
       {{ subject }}
       <span class="chev" :class="{ up: pickerOpen }">▾</span>
     </button>
-
-    <div class="divider" />
-
-    <button
-      type="button"
-      class="item"
-      :class="{ active: activePanel === 'analysis' }"
-      title="错题分析"
-      @click="emit('open', 'analysis')"
-    >
-      <span class="ico">📊</span>
-      错题分析
-    </button>
-
-    <div class="divider" />
-
-    <button
-      type="button"
-      class="item"
-      :class="{ locked: processing }"
-      :title="processing ? '正在处理上一道题' : '截图识别'"
-      @click="emit('shoot')"
-    >
-      <span class="ico">{{ processing ? "⏳" : "📷" }}</span>
-      {{ processing ? "处理中" : "截图" }}
-    </button>
-
     <Transition name="subject">
       <div v-if="pickerOpen" class="subjects">
         <template v-if="!adding">
@@ -165,7 +115,6 @@ onBeforeUnmount(() =>
               :class="{ current: s.id === subject }"
               @click="choose(s.id)"
             >
-              <span class="ico">{{ s.icon }}</span>
               <span class="name">{{ s.id }}</span>
               <span v-if="s.id === subject" class="check">✓</span>
             </button>
@@ -190,19 +139,6 @@ onBeforeUnmount(() =>
             @keydown.esc.prevent="cancelAdd"
           />
 
-          <div class="icon-picker">
-            <button
-              v-for="ic in ADD_ICONS"
-              :key="ic"
-              type="button"
-              class="icon-option"
-              :class="{ on: newIcon === ic }"
-              @click="newIcon = ic"
-            >
-              {{ ic }}
-            </button>
-          </div>
-
           <p v-if="addError" class="add-error">{{ addError }}</p>
 
           <div class="add-actions">
@@ -216,6 +152,48 @@ onBeforeUnmount(() =>
         </template>
       </div>
     </Transition>
+    </div>
+
+    <div class="divider" />
+
+    <button
+      type="button"
+      class="item"
+      :class="{ active: activePanel === 'book' }"
+      title="错题本"
+      @click="emit('open', 'book')"
+    >
+      <span class="ico">📒</span>
+      错题本
+    </button>
+
+    <div class="divider" />
+
+    <button
+      type="button"
+      class="item"
+      :class="{ active: activePanel === 'analysis' }"
+      title="数据分析"
+      @click="emit('open', 'analysis')"
+    >
+      <span class="ico">📊</span>
+      数据分析
+    </button>
+
+    <div class="divider" />
+
+    <button
+      type="button"
+      class="item"
+      :class="{ locked: processing }"
+      :title="processing ? '正在处理上一道题' : '截图识别'"
+      @click="emit('shoot')"
+    >
+      <span class="ico">{{ processing ? "⏳" : "📷" }}</span>
+      {{ processing ? "处理中" : "截图" }}
+    </button>
+
+
   </div>
 </template>
 
@@ -233,6 +211,12 @@ onBeforeUnmount(() =>
     0 12px 32px rgba(23, 32, 52, 0.18),
     0 1px 3px rgba(23, 32, 52, 0.08);
   backdrop-filter: blur(18px) saturate(1.2);
+}
+
+.subject-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .item {
@@ -419,32 +403,6 @@ onBeforeUnmount(() =>
 
 .name-input::placeholder {
   color: #a3aab9;
-}
-
-.icon-picker {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  margin-top: 7px;
-}
-
-.icon-option {
-  height: 30px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: rgba(43, 50, 66, 0.04);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.icon-option:hover {
-  background: rgba(43, 50, 66, 0.08);
-}
-
-.icon-option.on {
-  border-color: rgba(74, 108, 247, 0.55);
-  background: rgba(74, 108, 247, 0.12);
 }
 
 .add-error {

@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
-import { markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
+import { chaptersOf, markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
+import { nowLocalIso } from "../data/time";
 import {
   WEEK_LABELS,
   questionImage,
@@ -25,23 +26,75 @@ const emit = defineEmits<{ close: [] }>();
 const index = ref(0);
 const order = ref<number[]>([]);
 const dir = ref<1 | -1>(1);
+const chapterFilter = ref("全部");
 
-const total = computed(() => props.mistakes.length);
+const chapters = computed(() => chaptersOf(props.subject));
+
+const filteredMistakes = computed(() =>
+  chapterFilter.value === "全部"
+    ? props.mistakes
+    : props.mistakes.filter((m) => m.chapter === chapterFilter.value),
+);
+
+const total = computed(() => filteredMistakes.value.length);
+
+const viewStats = computed<SubjectStat>(() => {
+  if (chapterFilter.value === "全部") return props.stats;
+
+  const list = filteredMistakes.value;
+  const subjectTotal = props.mistakes.length;
+  const share = subjectTotal ? list.length / subjectTotal : 0;
+  const today = nowLocalIso().slice(0, 10);
+  const todayNew = list.filter(
+    (m) => m.createdAt.slice(0, 10) === today,
+  ).length;
+  const mastered = list.filter((m) => m.understood).length;
+  const withSummary = list.filter((m) => m.summary.length > 0).length;
+  const pending = list.length - withSummary;
+  const progressing = withSummary - mastered;
+
+  let note: string;
+  if (list.length === 0) {
+    note = `「${chapterFilter.value}」还没有错题，上传题目时选这个章节就会出现在这里。`;
+  } else {
+    note = `「${chapterFilter.value}」共 ${list.length} 道：待巩固 ${pending}、在进步 ${progressing}、已掌握 ${mastered}。`;
+    if (pending > 0) note += "建议先补摘要，再来复习。";
+    else if (progressing > 0) note += "优先复习还在进步的题。";
+    else note += "这个章节都掌握了，保持复习节奏就好。";
+  }
+
+  return {
+    todayNew,
+    total: list.length,
+    weekReviewed: Math.max(
+      list.length ? 1 : 0,
+      Math.round(props.stats.weekReviewed * share),
+    ),
+    weekly: props.stats.weekly.map((v) => Math.round(v * share)),
+    note,
+  };
+});
 
 const current = computed<Mistake | undefined>(() => {
   const i = order.value[index.value] ?? index.value;
-  return props.mistakes[i];
+  return filteredMistakes.value[i];
 });
 
 const image = computed(() =>
   current.value ? questionImage(current.value) : "",
 );
 
+const reviewEmptyText = computed(() =>
+  chapterFilter.value === "全部"
+    ? "这个科目还没有错题可以复习。"
+    : `「${chapterFilter.value}」还没有错题可以复习。`,
+);
+
 const todayIndex = (new Date().getDay() + 6) % 7;
-const weekMax = computed(() => Math.max(1, ...props.stats.weekly));
+const weekMax = computed(() => Math.max(1, ...viewStats.value.weekly));
 
 function shuffle() {
-  const next = props.mistakes.map((_, i) => i);
+  const next = filteredMistakes.value.map((_, i) => i);
   for (let i = next.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [next[i], next[j]] = [next[j], next[i]];
@@ -77,11 +130,19 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 watch(
-  () => [props.open, props.subject, props.mistakes] as const,
+  () => [props.open, props.subject, props.mistakes, chapterFilter.value] as const,
   ([open]) => {
     if (open) shuffle();
   },
   { immediate: true },
+);
+
+watch(
+  () => props.subject,
+  () => {
+    chapterFilter.value = "全部";
+  },
+  { flush: "sync" },
 );
 
 watch(
@@ -108,7 +169,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     @close="emit('close')"
   >
     <template #actions>
-      <span class="subject-chip">{{ subject }}</span>
+      <label class="chapter-select-wrap">
+        <select v-model="chapterFilter" class="chapter-select" title="切换章节">
+          <option value="全部">全部章节</option>
+          <option v-for="c in chapters" :key="c" :value="c">{{ c }}</option>
+        </select>
+        <span class="select-chev">▾</span>
+      </label>
     </template>
 
     <!-- 数字概览 -->
@@ -116,19 +183,19 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       <div class="stat today">
         <span class="stat-label">今日新增</span>
         <div class="stat-value">
-          <b>{{ stats.todayNew }}</b><em>道</em>
+          <b>{{ viewStats.todayNew }}</b><em>道</em>
         </div>
       </div>
       <div class="stat total">
         <span class="stat-label">历史问题数</span>
         <div class="stat-value">
-          <b>{{ stats.total }}</b><em>道</em>
+          <b>{{ viewStats.total }}</b><em>道</em>
         </div>
       </div>
       <div class="stat week">
         <span class="stat-label">本周复习</span>
         <div class="stat-value">
-          <b>{{ stats.weekReviewed }}</b><em>次</em>
+          <b>{{ viewStats.weekReviewed }}</b><em>次</em>
         </div>
       </div>
     </div>
@@ -137,11 +204,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     <section class="week-card">
       <div class="section-head">
         <h4>近 7 天复习</h4>
-        <span>共 {{ stats.weekly.reduce((a, b) => a + b, 0) }} 次</span>
+        <span>共 {{ viewStats.weekly.reduce((a, b) => a + b, 0) }} 次</span>
       </div>
       <div class="chart">
         <div
-          v-for="(v, i) in stats.weekly"
+          v-for="(v, i) in viewStats.weekly"
           :key="i"
           class="bar-col"
           :class="{ today: i === todayIndex }"
@@ -156,7 +223,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           <span class="bar-day">{{ WEEK_LABELS[i] }}</span>
         </div>
       </div>
-      <p class="note">{{ stats.note }}</p>
+      <p class="note">{{ viewStats.note }}</p>
     </section>
 
     <!-- 随机复习 -->
@@ -168,7 +235,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         </button>
       </div>
 
-      <div v-if="!current" class="review-empty">这个科目还没有错题可以复习。</div>
+      <div v-if="!current" class="review-empty">{{ reviewEmptyText }}</div>
 
       <div v-else class="review-card">
         <button
@@ -235,13 +302,47 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 </template>
 
 <style scoped>
-.subject-chip {
-  padding: 4px 9px;
+.chapter-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.chapter-select {
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: 132px;
+  padding: 4px 20px 4px 9px;
+  border: 1px solid rgba(245, 158, 11, 0.3);
   border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  outline: none;
+  font: inherit;
   font-size: 11px;
   font-weight: 600;
   color: #b7791f;
-  background: rgba(245, 158, 11, 0.14);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.chapter-select:hover {
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.chapter-select:focus {
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.12);
+}
+
+.select-chev {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 8px;
+  color: #b7791f;
+  pointer-events: none;
 }
 
 /* 数字概览 */

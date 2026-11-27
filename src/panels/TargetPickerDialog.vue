@@ -3,6 +3,7 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
+  reactive,
   ref,
   watch,
   type Ref,
@@ -37,6 +38,13 @@ const selectedSubject = ref("");
 const selectedChapter = ref("");
 const card = ref<HTMLElement>();
 
+const pos = reactive({ x: 0, y: 0 });
+const dragging = ref(false);
+let startX = 0;
+let startY = 0;
+let originX = 0;
+let originY = 0;
+
 const creatingSubject = ref(false);
 const newSubject = ref("");
 const subjectError = ref("");
@@ -59,6 +67,49 @@ function focusCard() {
   void nextTick(() => {
     window.setTimeout(() => card.value?.focus(), 0);
   });
+}
+
+function resetPosition() {
+  const width = Math.min(520, window.innerWidth - 32);
+  const height = Math.min(600, window.innerHeight - 120);
+  pos.x = Math.max(16, Math.round((window.innerWidth - width) / 2));
+  pos.y = Math.max(56, Math.round((window.innerHeight - height) / 2));
+}
+
+function onDragStart(e: PointerEvent) {
+  if ((e.target as HTMLElement).closest("button, input, select")) return;
+  dragging.value = true;
+  startX = e.clientX;
+  startY = e.clientY;
+  originX = pos.x;
+  originY = pos.y;
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  } catch {
+    /* 合成事件可能没有有效 pointerId */
+  }
+}
+
+function onDragMove(e: PointerEvent) {
+  if (!dragging.value) return;
+  pos.x = Math.min(
+    Math.max(originX + e.clientX - startX, 8),
+    window.innerWidth - 80,
+  );
+  pos.y = Math.min(
+    Math.max(originY + e.clientY - startY, 40),
+    window.innerHeight - 80,
+  );
+}
+
+function onDragEnd(e: PointerEvent) {
+  if (!dragging.value) return;
+  dragging.value = false;
+  try {
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  } catch {
+    /* 指针已释放 */
+  }
 }
 
 function reset() {
@@ -155,6 +206,7 @@ watch(
   (open) => {
     if (open) {
       reset();
+      resetPosition();
       focusCard();
       window.addEventListener("keydown", onKeydown, true);
     } else {
@@ -169,24 +221,32 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 <template>
   <Transition name="picker">
-    <div v-if="open" class="picker-overlay" @pointerdown.self="cancel">
-      <section
-        ref="card"
-        class="picker"
-        tabindex="-1"
-        @pointerdown.stop
-        @pointerup.stop
+    <section
+      v-if="open"
+      ref="card"
+      class="picker"
+      :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
+      tabindex="-1"
+      @pointerdown.stop
+      @pointerup.stop
+    >
+      <header
+        class="head"
+        :class="{ dragging }"
+        @pointerdown="onDragStart"
+        @pointermove="onDragMove"
+        @pointerup="onDragEnd"
+        @pointercancel="onDragEnd"
       >
-        <header class="head">
-          <div class="icon">🗂️</div>
-          <div class="titles">
-            <div class="title">添加题目</div>
-            <div class="sub">截图或拖入图片后，选择科目和章节</div>
-          </div>
-          <button type="button" class="close" title="关闭" @click="cancel">
-            ✕
-          </button>
-        </header>
+        <div class="icon">🗂️</div>
+        <div class="titles">
+          <div class="title">添加题目</div>
+          <div class="sub">截图或拖入图片后，选择科目和章节</div>
+        </div>
+        <button type="button" class="close" title="关闭" @click="cancel">
+          ✕
+        </button>
+      </header>
 
         <div class="body">
           <div v-if="preview" class="preview">
@@ -199,22 +259,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 :disabled="capturing"
                 @click="emit('capture')"
               >
-                {{ capturing ? "正在截图…" : "📷 重新截图" }}
+                {{ capturing ? "正在截图…" : "重新截图" }}
               </button>
             </div>
           </div>
-          <div v-else class="capture-empty">
-            <button
-              type="button"
-              class="capture-btn"
-              :disabled="capturing"
-              @click="emit('capture')"
-            >
-              <span class="capture-icon">{{ capturing ? "⏳" : "📷" }}</span>
-              <span>{{ capturing ? "正在打开截图…" : "点击截图" }}</span>
-            </button>
-            <p>也可以直接把题目图片拖到桌宠身上</p>
-          </div>
+          <button
+            v-else
+            type="button"
+            class="capture-empty"
+            :disabled="capturing"
+            :title="capturing ? '正在打开截图…' : '截图'"
+            @click="emit('capture')"
+          >
+            <span v-if="capturing" class="capture-spinner" />
+            <span v-else class="capture-plus-sign">+</span>
+          </button>
 
           <p v-if="captureError" class="capture-error">{{ captureError }}</p>
 
@@ -239,7 +298,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 :class="{ on: s.id === selectedSubject }"
                 @click="selectSubject(s.id)"
               >
-                <span class="chip-icon">{{ s.icon }}</span>{{ s.id }}
+                {{ s.id }}
               </button>
             </div>
 
@@ -341,28 +400,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             </button>
           </div>
         </footer>
-      </section>
-    </div>
+    </section>
   </Transition>
 </template>
 
 <style scoped>
-.picker-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: rgba(23, 32, 52, 0.3);
-  backdrop-filter: blur(3px);
-}
-
 .picker {
+  position: fixed;
+  z-index: 80;
   display: flex;
   flex-direction: column;
-  width: min(520px, 100%);
-  max-height: calc(100vh - 40px);
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 96px));
   border-radius: 20px;
   background: rgba(252, 253, 255, 0.98);
   border: 1px solid rgba(255, 255, 255, 0.9);
@@ -383,6 +432,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
     rgba(255, 255, 255, 0.8),
     rgba(255, 255, 255, 0)
   );
+  cursor: grab;
+  user-select: none;
+}
+
+.head.dragging {
+  cursor: grabbing;
 }
 
 .icon {
@@ -507,55 +562,52 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 }
 
 .capture-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
   margin-bottom: 12px;
-  padding: 16px;
+  padding: 28px 18px;
   border: 1.5px dashed rgba(74, 108, 247, 0.35);
   border-radius: 12px;
   background: rgba(74, 108, 247, 0.03);
-  text-align: center;
-}
-
-.capture-btn {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 24px;
-  border: 0;
-  border-radius: 10px;
-  background: #4a6cf7;
-  color: #fff;
-  font-size: 12.5px;
-  font-weight: 600;
+  font: inherit;
   cursor: pointer;
-  box-shadow: 0 6px 16px rgba(74, 108, 247, 0.25);
-  transition: background 0.15s ease, transform 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
 }
 
-.capture-btn:hover:not(:disabled) {
-  background: #3b5bee;
+.capture-empty:hover:not(:disabled) {
+  border-color: rgba(74, 108, 247, 0.55);
+  background: rgba(74, 108, 247, 0.07);
 }
 
-.capture-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.capture-btn:disabled {
-  background: rgba(43, 50, 66, 0.12);
-  color: rgba(255, 255, 255, 0.85);
-  box-shadow: none;
+.capture-empty:disabled {
   cursor: wait;
+  opacity: 0.8;
 }
 
-.capture-icon {
-  font-size: 22px;
+.capture-plus-sign {
+  margin-top: -4px;
+  font-size: 44px;
+  font-weight: 300;
   line-height: 1;
+  color: #4a6cf7;
 }
 
-.capture-empty p {
-  margin: 8px 0 0;
-  font-size: 10.5px;
-  color: #a3aab9;
+.capture-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(74, 108, 247, 0.2);
+  border-top-color: #4a6cf7;
+  animation: picker-spin 0.8s linear infinite;
+}
+
+@keyframes picker-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .capture-error {
@@ -625,10 +677,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   background: rgba(74, 108, 247, 0.09);
   color: #4a6cf7;
   font-weight: 600;
-}
-
-.chip-icon {
-  margin-right: 4px;
 }
 
 .no-chapters {
@@ -768,21 +816,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 .picker-enter-active,
 .picker-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.picker-enter-active .picker,
-.picker-leave-active .picker {
-  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 0.2s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .picker-enter-from,
 .picker-leave-to {
-  opacity: 0;
-}
-
-.picker-enter-from .picker,
-.picker-leave-to .picker {
   opacity: 0;
   transform: translateY(12px) scale(0.97);
 }
