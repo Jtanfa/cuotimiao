@@ -11,9 +11,8 @@ const props = withDefaults(
     level: 1 | 2 | 3;
     /** 归档页显示「掌握于」时间 */
     archivedAt?: string;
-    tone?: "blue" | "amber";
   }>(),
-  { archivedAt: "", tone: "blue" },
+  { archivedAt: "" },
 );
 
 const emit = defineEmits<{
@@ -24,7 +23,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="mistake-detail" :class="`tone-${tone}`">
+  <div class="mistake-detail">
     <button type="button" class="back" @click="emit('back')">
       <span class="arrow">‹</span> 返回列表
     </button>
@@ -68,7 +67,6 @@ const emit = defineEmits<{
       :created-at="mistake.createdAt"
       :updated-at="mistake.summaryUpdatedAt"
       :understood="understood"
-      :tone="tone"
       default-expanded
       @save="emit('save', $event)"
       @understood="emit('understood')"
@@ -81,11 +79,6 @@ const emit = defineEmits<{
   --accent: #4a6cf7;
   --accent-soft: rgba(74, 108, 247, 0.1);
   padding-bottom: 4px;
-}
-
-.mistake-detail.tone-amber {
-  --accent: #b7791f;
-  --accent-soft: rgba(245, 158, 11, 0.13);
 }
 
 .back {

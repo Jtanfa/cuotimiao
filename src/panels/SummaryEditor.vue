@@ -3,13 +3,9 @@ import { ref } from "vue";
 import type { SummaryItem } from "../data/mock";
 import { formatMistakeDateTime, nowLocalIso } from "../data/time";
 
-const props = withDefaults(
-  defineProps<{
-    items: SummaryItem[];
-    tone?: "blue" | "amber";
-  }>(),
-  { tone: "blue" },
-);
+const props = defineProps<{
+  items: SummaryItem[];
+}>();
 
 const emit = defineEmits<{ save: [items: SummaryItem[]] }>();
 
@@ -69,7 +65,7 @@ function timeLabel(item: DraftItem) {
 </script>
 
 <template>
-  <div class="summary-editor" :class="`tone-${tone}`">
+  <div class="summary-editor">
     <div class="head">
       <span class="title">摘要</span>
       <button v-if="!editing" type="button" class="edit" @click="start">
@@ -138,12 +134,6 @@ function timeLabel(item: DraftItem) {
   padding: 10px;
   border-radius: 10px;
   background: var(--accent-bg);
-}
-
-.summary-editor.tone-amber {
-  --accent: #b7791f;
-  --accent-soft: rgba(245, 158, 11, 0.18);
-  --accent-bg: rgba(245, 158, 11, 0.06);
 }
 
 .head {

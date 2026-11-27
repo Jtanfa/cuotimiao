@@ -66,6 +66,15 @@ function openDetail(m: Mistake) {
   });
 }
 
+/** 只有焦点在卡片本身时才用键盘进入详情，避免摘要里的按钮误触 */
+function onCardKeydown(e: KeyboardEvent, m: Mistake) {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    openDetail(m);
+  }
+}
+
 function selectChapter(name: string) {
   chapterFilter.value = name;
 }
@@ -145,16 +154,16 @@ watch(
   <FloatingPanel
     :open="props.open"
     :anchor="props.anchor"
-    :title="`${subject}错题本`"
+    :title="selected ? '题目详情' : `${subject}错题本`"
     :subtitle="subtitle"
-    icon="📒"
+    :icon="selected ? '📝' : '📒'"
     tone="blue"
     :width="430"
     :height="624"
     @close="emit('close')"
   >
     <template #actions>
-      <div ref="subjectRoot" class="subject-wrap">
+      <div v-if="!selected" ref="subjectRoot" class="subject-wrap">
         <button
           type="button"
           class="subject-chip"
@@ -184,18 +193,19 @@ watch(
       </div>
     </template>
 
-    <MistakeDetail
-      v-if="selected"
-      :mistake="selected"
-      :understood="selected.understood"
-      :level="progressOf(selected)"
-      tone="blue"
-      @back="selected = null"
-      @save="updateMistakeSummary(selected.id, $event)"
-      @understood="markUnderstood(selected.id)"
-    />
+    <Transition name="panel-page" mode="out-in">
+      <MistakeDetail
+        v-if="selected"
+        :key="`detail-${selected.id}`"
+        :mistake="selected"
+        :understood="selected.understood"
+        :level="progressOf(selected)"
+        @back="selected = null"
+        @save="updateMistakeSummary(selected.id, $event)"
+        @understood="markUnderstood(selected.id)"
+      />
 
-    <template v-else>
+      <div v-else key="list" class="page-list">
       <div class="chapter-bar">
         <button
           type="button"
@@ -259,7 +269,16 @@ watch(
       </div>
 
       <div v-else class="list">
-        <article v-for="m in visibleMistakes" :key="m.id" class="card">
+        <article
+          v-for="m in visibleMistakes"
+          :key="m.id"
+          class="card"
+          role="button"
+          tabindex="0"
+          :aria-label="`查看「${m.topic}」详情`"
+          @click="openDetail(m)"
+          @keydown="onCardKeydown($event, m)"
+        >
           <div class="card-head">
             <div class="card-title">
               <span class="chapter-tag">{{ m.chapter }}</span>
@@ -280,25 +299,21 @@ watch(
             <span class="answer-text">{{ m.correctAnswer }}</span>
           </div>
 
-          <MistakeSummary
-            :key="m.id"
-            :items="m.summary"
-            :created-at="m.createdAt"
-            :updated-at="m.summaryUpdatedAt"
-            :understood="m.understood"
-            tone="blue"
-            @save="updateMistakeSummary(m.id, $event)"
-            @understood="markUnderstood(m.id)"
-          />
-
-          <div class="card-foot">
-            <button type="button" class="detail-link" @click="openDetail(m)">
-              查看详情 →
-            </button>
+          <div class="summary-wrap" @click.stop>
+            <MistakeSummary
+              :key="m.id"
+              :items="m.summary"
+              :created-at="m.createdAt"
+              :updated-at="m.summaryUpdatedAt"
+              :understood="m.understood"
+              @save="updateMistakeSummary(m.id, $event)"
+              @understood="markUnderstood(m.id)"
+            />
           </div>
         </article>
       </div>
-    </template>
+      </div>
+    </Transition>
   </FloatingPanel>
 </template>
 
@@ -552,7 +567,22 @@ watch(
   background: #fff;
   border: 1px solid rgba(43, 50, 66, 0.08);
   box-shadow: 0 2px 8px rgba(23, 32, 52, 0.05);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+
+.card:hover {
+  border-color: rgba(74, 108, 247, 0.28);
+  box-shadow: 0 8px 20px rgba(23, 32, 52, 0.1);
+  transform: translateY(-1px);
+}
+
+.card:focus-visible {
+  outline: 2px solid rgba(74, 108, 247, 0.55);
+  outline-offset: 2px;
 }
 
 .card-head {
@@ -576,14 +606,17 @@ watch(
   border-radius: 6px;
   font-size: 10px;
   font-weight: 600;
-  color: #4a6cf7;
-  background: rgba(74, 108, 247, 0.09);
+  color: #4a5266;
+  background: rgba(43, 50, 66, 0.07);
 }
 
 .topic {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: #2b3242;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #4a6cf7;
+  background: rgba(74, 108, 247, 0.1);
 }
 
 .date {
@@ -646,28 +679,6 @@ watch(
   word-break: break-word;
 }
 
-.card-foot {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
-.detail-link {
-  padding: 3px 9px;
-  border: 1px solid rgba(74, 108, 247, 0.26);
-  border-radius: 999px;
-  background: rgba(74, 108, 247, 0.06);
-  font-size: 10px;
-  font-weight: 600;
-  color: #4a6cf7;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.detail-link:hover {
-  background: rgba(74, 108, 247, 0.13);
-}
-
 .empty {
   padding: 60px 12px 20px;
   text-align: center;
@@ -687,6 +698,23 @@ watch(
   margin: 0;
   font-size: 12px;
   color: #8b93a7;
+}
+
+.panel-page-enter-active,
+.panel-page-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s ease;
+}
+
+.panel-page-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.panel-page-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
 }
 
 </style>

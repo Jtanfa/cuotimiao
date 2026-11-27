@@ -111,4 +111,44 @@ export function markUnderstood(id: string) {
   if (!item.understoodAt) item.understoodAt = nowLocalIso();
 }
 
+export interface NewMistakeInput {
+  subject: Subject;
+  chapter: string;
+  topic: string;
+  stem: string;
+  myAnswer: string;
+  correctAnswer: string;
+}
+
+let mistakeSeq = 0;
+
+/** 确认识别结果后，把题目真正写入错题本 */
+export function addMistake(input: NewMistakeInput): Mistake {
+  const createdAt = nowLocalIso();
+  const item: Mistake = {
+    id: `m-${Date.now().toString(36)}-${(++mistakeSeq).toString(36)}`,
+    subject: input.subject,
+    chapter: input.chapter,
+    topic: input.topic.trim() || input.chapter,
+    stem: input.stem.trim(),
+    myAnswer: input.myAnswer.trim(),
+    correctAnswer: input.correctAnswer.trim(),
+    summary: [],
+    understood: false,
+    createdAt,
+  };
+
+  const list = subjectStore.mistakes[input.subject];
+  if (list) list.unshift(item);
+  else subjectStore.mistakes[input.subject] = [item];
+
+  const stats = subjectStore.stats[input.subject];
+  if (stats) {
+    stats.total += 1;
+    stats.todayNew += 1;
+  }
+
+  return item;
+}
+
 export type { Subject };

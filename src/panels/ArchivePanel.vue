@@ -64,6 +64,15 @@ function openDetail(m: Mistake) {
   });
 }
 
+/** 只有焦点在卡片本身时才用键盘进入详情，避免摘要里的按钮误触 */
+function onCardKeydown(e: KeyboardEvent, m: Mistake) {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    openDetail(m);
+  }
+}
+
 watch(
   () => props.open,
   (open) => {
@@ -76,30 +85,33 @@ watch(
   <FloatingPanel
     :open="open"
     :anchor="anchor"
-    title="已掌握归档"
+    :title="selected ? '题目详情' : '已掌握归档'"
     :subtitle="subtitle"
-    icon="🗂️"
+    :icon="selected ? '📝' : '🗂️'"
     tone="green"
     :width="430"
     :height="640"
     @close="emit('close')"
   >
     <template #actions>
-      <span class="archive-count" title="归档总数">{{ archived.length }}</span>
+      <span v-if="!selected" class="archive-count" title="归档总数">
+        {{ archived.length }}
+      </span>
     </template>
 
-    <MistakeDetail
-      v-if="selected"
-      :mistake="selected"
-      :understood="selected.understood"
-      :level="3"
-      :archived-at="selected.understoodAt ?? selected.createdAt"
-      tone="blue"
-      @back="selected = null"
-      @save="updateMistakeSummary(selected.id, $event)"
-    />
+    <Transition name="panel-page" mode="out-in">
+      <MistakeDetail
+        v-if="selected"
+        :key="`detail-${selected.id}`"
+        :mistake="selected"
+        :understood="selected.understood"
+        :level="3"
+        :archived-at="selected.understoodAt ?? selected.createdAt"
+        @back="selected = null"
+        @save="updateMistakeSummary(selected.id, $event)"
+      />
 
-    <template v-else>
+      <div v-else key="list" class="page-list">
       <div v-if="chapterOptions.length" class="chapter-bar">
         <button
           type="button"
@@ -136,7 +148,16 @@ watch(
       </div>
 
       <div v-else class="list">
-        <article v-for="m in visible" :key="m.id" class="card">
+        <article
+          v-for="m in visible"
+          :key="m.id"
+          class="card"
+          role="button"
+          tabindex="0"
+          :aria-label="`查看「${m.topic}」详情`"
+          @click="openDetail(m)"
+          @keydown="onCardKeydown($event, m)"
+        >
           <div class="card-head">
             <div class="card-title">
               <span class="subject-tag">{{ m.subject }}</span>
@@ -157,25 +178,25 @@ watch(
             <span class="answer-text">{{ m.correctAnswer }}</span>
           </div>
 
-          <MistakeSummary
-            :key="m.id"
-            :items="m.summary"
-            :created-at="m.createdAt"
-            :updated-at="m.summaryUpdatedAt"
-            :understood="true"
-            tone="blue"
-            @save="updateMistakeSummary(m.id, $event)"
-          />
+          <div class="summary-wrap" @click.stop>
+            <MistakeSummary
+              :key="m.id"
+              :items="m.summary"
+              :created-at="m.createdAt"
+              :updated-at="m.summaryUpdatedAt"
+              :understood="true"
+              @save="updateMistakeSummary(m.id, $event)"
+            />
+          </div>
 
           <div class="archived-at">
             <span>掌握于 {{ formatMistakeDateTime(m.understoodAt ?? m.createdAt) }}</span>
-            <button type="button" class="detail-link" @click="openDetail(m)">
-              查看详情 →
-            </button>
+            <span class="tap-hint">点击查看详情 ›</span>
           </div>
         </article>
       </div>
-    </template>
+      </div>
+    </Transition>
   </FloatingPanel>
 </template>
 
@@ -273,6 +294,22 @@ watch(
   background: #fff;
   border: 1px solid rgba(34, 197, 94, 0.14);
   box-shadow: 0 2px 8px rgba(23, 32, 52, 0.04);
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+
+.card:hover {
+  border-color: rgba(34, 197, 94, 0.36);
+  box-shadow: 0 8px 20px rgba(23, 32, 52, 0.1);
+  transform: translateY(-1px);
+}
+
+.card:focus-visible {
+  outline: 2px solid rgba(34, 197, 94, 0.5);
+  outline-offset: 2px;
 }
 
 .card-head {
@@ -385,20 +422,27 @@ watch(
   color: #a3aab9;
 }
 
-.detail-link {
+.tap-hint {
   flex: none;
-  padding: 2px 8px;
-  border: 1px solid rgba(34, 197, 94, 0.28);
-  border-radius: 999px;
-  background: rgba(34, 197, 94, 0.07);
   font-size: 10px;
   font-weight: 600;
-  color: #15803d;
-  cursor: pointer;
-  transition: background 0.15s ease;
+  color: #199a58;
 }
 
-.detail-link:hover {
-  background: rgba(34, 197, 94, 0.14);
+.panel-page-enter-active,
+.panel-page-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s ease;
+}
+
+.panel-page-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.panel-page-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
 }
 </style>

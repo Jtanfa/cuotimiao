@@ -1,0 +1,505 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import type { RecognitionResult } from "../data/recognition";
+
+const props = defineProps<{
+  open: boolean;
+  subject: string;
+  chapter: string;
+  preview: string | null;
+  sample: RecognitionResult | null;
+}>();
+
+const emit = defineEmits<{
+  cancel: [];
+  confirm: [values: RecognitionResult];
+}>();
+
+const form = reactive<RecognitionResult>({
+  topic: "",
+  stem: "",
+  myAnswer: "",
+  correctAnswer: "",
+});
+
+const card = ref<HTMLElement>();
+
+const canConfirm = computed(
+  () =>
+    form.stem.trim().length > 0 &&
+    form.myAnswer.trim().length > 0 &&
+    form.correctAnswer.trim().length > 0,
+);
+
+function fill() {
+  const sample = props.sample;
+  if (!sample) return;
+  form.topic = sample.topic;
+  form.stem = sample.stem;
+  form.myAnswer = sample.myAnswer;
+  form.correctAnswer = sample.correctAnswer;
+}
+
+function confirm() {
+  if (!canConfirm.value) return;
+  emit("confirm", {
+    topic: form.topic.trim() || props.chapter,
+    stem: form.stem.trim(),
+    myAnswer: form.myAnswer.trim(),
+    correctAnswer: form.correctAnswer.trim(),
+  });
+}
+
+function cancel() {
+  emit("cancel");
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (!props.open || e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopPropagation();
+  cancel();
+}
+
+watch(
+  () => [props.open, props.sample] as const,
+  ([open]) => {
+    if (!open) return;
+    fill();
+    window.removeEventListener("keydown", onKeydown, true);
+    window.addEventListener("keydown", onKeydown, true);
+    window.setTimeout(() => card.value?.focus(), 0);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) window.removeEventListener("keydown", onKeydown, true);
+  },
+);
+
+onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
+</script>
+
+<template>
+  <Transition name="review">
+    <div v-if="open" class="review-layer">
+      <section
+        ref="card"
+        class="review"
+        tabindex="-1"
+        @pointerdown.stop
+        @pointerup.stop
+      >
+        <header class="head">
+          <div class="icon">✅</div>
+          <div class="titles">
+            <div class="title">确认题目信息</div>
+            <div class="sub">检查识别出的题干和答案，修改后再加入错题本</div>
+          </div>
+          <button type="button" class="close" title="关闭" @click="cancel">
+            ✕
+          </button>
+        </header>
+
+        <div class="body">
+          <div class="meta">
+            <div v-if="preview" class="thumb">
+              <img :src="preview" alt="识别原图" draggable="false" />
+            </div>
+            <div class="meta-info">
+              <div class="tags">
+                <span class="subject-tag">{{ subject }}</span>
+                <span class="chapter-tag">{{ chapter }}</span>
+              </div>
+              <p class="meta-note">
+                当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。
+              </p>
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="label">题干</span>
+            <textarea
+              v-model="form.stem"
+              rows="4"
+              placeholder="识别到的题目内容"
+            />
+          </label>
+
+          <label class="field">
+            <span class="label wrong-label">我的答案</span>
+            <textarea
+              v-model="form.myAnswer"
+              class="wrong-input"
+              rows="3"
+              placeholder="识别到的我的答案"
+            />
+          </label>
+
+          <label class="field">
+            <span class="label right-label">正确答案</span>
+            <textarea
+              v-model="form.correctAnswer"
+              class="right-input"
+              rows="3"
+              placeholder="识别到的正确答案"
+            />
+          </label>
+
+          <label class="field">
+            <span class="label">知识点</span>
+            <input
+              v-model="form.topic"
+              type="text"
+              maxlength="20"
+              placeholder="如 辅助角公式"
+            />
+          </label>
+        </div>
+
+        <footer class="foot">
+          <span class="foot-note">取消后这道题不会入库</span>
+          <div class="actions">
+            <button type="button" class="ghost" @click="cancel">取消</button>
+            <button
+              type="button"
+              class="primary"
+              :disabled="!canConfirm"
+              @click="confirm"
+            >
+              确定加入错题本
+            </button>
+          </div>
+        </footer>
+      </section>
+    </div>
+  </Transition>
+</template>
+
+<style scoped>
+.review-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.review {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 48px));
+  border-radius: 20px;
+  background: rgba(252, 253, 255, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 32px 72px rgba(23, 32, 52, 0.3),
+    0 2px 8px rgba(23, 32, 52, 0.08);
+  overflow: hidden;
+  color: #2b3242;
+  pointer-events: auto;
+  outline: none;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 12px 13px 14px;
+  border-bottom: 1px solid rgba(43, 50, 66, 0.07);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.8),
+    rgba(255, 255, 255, 0)
+  );
+}
+
+.icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  font-size: 18px;
+  background: linear-gradient(145deg, #d5f3df, #eafaf0);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85);
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #8b93a7;
+}
+
+.close {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #8b93a7;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.close:hover {
+  background: rgba(43, 50, 66, 0.07);
+  color: #2b3242;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(43, 50, 66, 0.18) transparent;
+}
+
+.body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(43, 50, 66, 0.16);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 9px;
+  border-radius: 11px;
+  background: #f1f4f9;
+}
+
+.thumb {
+  flex: none;
+  width: 118px;
+  height: 86px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.meta-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.subject-tag,
+.chapter-tag {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.subject-tag {
+  color: #15803d;
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.chapter-tag {
+  color: #4a5266;
+  background: rgba(43, 50, 66, 0.07);
+}
+
+.meta-note {
+  margin: 7px 0 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #8b93a7;
+}
+
+.field {
+  display: block;
+}
+
+.field + .field {
+  margin-top: 12px;
+}
+
+.label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  color: #4a5266;
+}
+
+.wrong-label {
+  color: #d95454;
+}
+
+.right-label {
+  color: #199a58;
+}
+
+.field textarea,
+.field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgba(43, 50, 66, 0.12);
+  border-radius: 9px;
+  outline: 0;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #2b3242;
+  resize: vertical;
+}
+
+.field textarea:focus,
+.field input:focus {
+  border-color: #4a6cf7;
+  box-shadow: 0 0 0 2px rgba(74, 108, 247, 0.1);
+}
+
+.wrong-input {
+  background: rgba(239, 68, 68, 0.035);
+}
+
+.wrong-input:focus {
+  border-color: rgba(217, 84, 84, 0.7);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.1);
+}
+
+.right-input {
+  background: rgba(34, 197, 94, 0.035);
+}
+
+.right-input:focus {
+  border-color: rgba(25, 154, 88, 0.7);
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.12);
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-top: 1px solid rgba(43, 50, 66, 0.07);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.foot-note {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10.5px;
+  color: #a3aab9;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.ghost,
+.primary {
+  padding: 7px 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    transform 0.15s ease;
+}
+
+.ghost {
+  border: 1px solid rgba(43, 50, 66, 0.12);
+  background: #fff;
+  color: #4a5266;
+}
+
+.ghost:hover {
+  background: rgba(43, 50, 66, 0.05);
+}
+
+.primary {
+  border: 0;
+  background: #4a6cf7;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 6px 16px rgba(74, 108, 247, 0.28);
+}
+
+.primary:hover:not(:disabled) {
+  background: #3b5bee;
+}
+
+.primary:active:not(:disabled),
+.ghost:active {
+  transform: scale(0.97);
+}
+
+.primary:disabled {
+  background: rgba(43, 50, 66, 0.12);
+  color: rgba(255, 255, 255, 0.85);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.review-enter-active,
+.review-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.review-enter-active .review,
+.review-leave-active .review {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.review-enter-from,
+.review-leave-to {
+  opacity: 0;
+}
+
+.review-enter-from .review,
+.review-leave-to .review {
+  transform: translateY(12px) scale(0.97);
+}
+</style>

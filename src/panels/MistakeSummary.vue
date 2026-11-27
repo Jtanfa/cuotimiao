@@ -10,10 +10,9 @@ const props = withDefaults(
     createdAt: string;
     updatedAt?: string;
     understood: boolean;
-    tone?: "blue" | "amber";
     defaultExpanded?: boolean;
   }>(),
-  { updatedAt: "", tone: "blue", defaultExpanded: false },
+  { updatedAt: "", defaultExpanded: false },
 );
 
 const emit = defineEmits<{
@@ -29,7 +28,7 @@ function markUnderstood() {
 </script>
 
 <template>
-  <div class="mistake-summary" :class="`tone-${tone}`">
+  <div class="mistake-summary">
     <div class="bar">
       <button
         type="button"
@@ -65,7 +64,6 @@ function markUnderstood() {
       <SummaryEditor
         v-if="expanded"
         :items="items"
-        :tone="tone"
         @save="emit('save', $event)"
       />
     </Transition>
@@ -79,13 +77,6 @@ function markUnderstood() {
   --accent-border: rgba(74, 108, 247, 0.3);
   --accent-bg: rgba(74, 108, 247, 0.05);
   margin-top: 9px;
-}
-
-.mistake-summary.tone-amber {
-  --accent: #b7791f;
-  --accent-soft: rgba(245, 158, 11, 0.14);
-  --accent-border: rgba(245, 158, 11, 0.38);
-  --accent-bg: rgba(245, 158, 11, 0.07);
 }
 
 .bar {

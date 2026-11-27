@@ -285,7 +285,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
               :created-at="current.createdAt"
               :updated-at="current.summaryUpdatedAt"
               :understood="current.understood"
-              tone="amber"
               @save="updateMistakeSummary(current.id, $event)"
               @understood="markUnderstood(current.id)"
             />
@@ -550,8 +549,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   border-radius: 6px;
   font-size: 10.5px;
   font-weight: 600;
-  color: #b7791f;
-  background: rgba(245, 158, 11, 0.12);
+  color: #4a6cf7;
+  background: rgba(74, 108, 247, 0.1);
 }
 
 .chapter {

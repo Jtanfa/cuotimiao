@@ -7,10 +7,12 @@ import MistakeBookPanel from "./panels/MistakeBookPanel.vue";
 import ArchivePanel from "./panels/ArchivePanel.vue";
 import AnalysisPanel from "./panels/AnalysisPanel.vue";
 import TargetPickerDialog from "./panels/TargetPickerDialog.vue";
+import RecognitionReview from "./panels/RecognitionReview.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
 import type { Subject } from "./data/mock";
-import { createEmptyStats, subjectStore } from "./data/store";
+import { mockRecognition, type RecognitionResult } from "./data/recognition";
+import { addMistake, createEmptyStats, subjectStore } from "./data/store";
 import {
   captureScreen,
   screenshotErrorText,
@@ -47,6 +49,17 @@ const pending = ref<PendingSubmission | null>(null);
 const pickerOpen = ref(false);
 const pickerDefaultSubject = ref<Subject>("数学");
 
+interface RecognitionDraft {
+  subject: string;
+  chapter: string;
+  preview: string | null;
+  objectUrl: string | null;
+  sample: RecognitionResult;
+}
+
+/** 识别完成后等待用户确认的题目；确认页存在期间会拦截新的提交 */
+const review = ref<RecognitionDraft | null>(null);
+
 const pendingPreview = computed(() => pending.value?.preview ?? null);
 const pendingLabel = computed(() => pending.value?.label ?? "");
 
@@ -72,6 +85,14 @@ function cleanupPending() {
   dialogError.value = "";
 }
 
+/** 关掉识别确认页时释放图片资源 */
+function discardReview() {
+  if (review.value?.objectUrl) {
+    URL.revokeObjectURL(review.value.objectUrl);
+  }
+  review.value = null;
+}
+
 function armLockTimeout(id: number) {
   window.clearTimeout(lockTimer);
   lockTimer = window.setTimeout(() => {
@@ -80,6 +101,7 @@ function armLockTimeout(id: number) {
     activeRun += 1;
     processing.value = false;
     cleanupPending();
+    discardReview();
     setMood("confused", 1600);
     say("上一道题处理超时，已经解除锁定，可以重新提交啦～", 4600);
   }, PROCESS_TIMEOUT);
@@ -147,6 +169,11 @@ function changeSubject(next: Subject) {
 function onTap() {
   hideHint();
 
+  if (review.value) {
+    say("先确认一下刚刚识别出的题目吧～", 2600);
+    return;
+  }
+
   // 再点一次桌宠收起聊天
   if (activePanel.value === "chat") {
     activePanel.value = null;
@@ -173,6 +200,11 @@ function startSubmission(
   objectUrl: string | null,
   file: File | null = null,
 ): boolean {
+  if (review.value) {
+    say("先把刚才识别出的题目确认一下哦～", 2800);
+    return false;
+  }
+
   const task = acquireTask(false);
   if (!task) {
     busyFeedback();
@@ -193,30 +225,44 @@ function startSubmission(
   return true;
 }
 
-/** 归类完成后后台处理，处理完再让桌宠提示 */
+/** 归类完成后后台处理，识别成功后打开确认页 */
 async function runRecognition(
   target: { subject: string; chapter: string },
   task: number,
+  preview: string | null,
+  objectUrl: string | null,
 ) {
   hideHint();
 
   try {
     setMood("thinking");
     await wait(2600);
-    if (!isTaskAlive(task)) return;
+    if (!isTaskAlive(task)) {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      return;
+    }
 
+    review.value = {
+      subject: target.subject,
+      chapter: target.chapter,
+      preview,
+      objectUrl,
+      sample: mockRecognition(target.subject, target.chapter),
+    };
+
+    // 识别已经成功，接下来是用户核对时间：先解锁任务位，确认页自己挡住新的提交
+    window.clearTimeout(lockTimer);
+    lockTimer = undefined;
+    releaseTask(task);
     setMood("happy", 2600);
-    say(
-      `处理完成～这道题已归到「${target.subject} / ${target.chapter}」，等后端接上后就会自动入库。`,
-      5200,
-    );
+    say("识别完成～核对一下题干和答案，确认后就能入库啦。", 5200);
   } catch {
     if (isTaskAlive(task)) {
       setMood("confused", 2000);
       say("处理出错了，已经解除锁定，可以重新提交～", 4200);
+      releaseTask(task);
     }
-  } finally {
-    releaseTask(task);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 }
 
@@ -238,12 +284,42 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
   }
 
   pickerOpen.value = false;
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
   pending.value = null;
   activePanel.value = null;
 
   armLockTimeout(task);
-  void runRecognition(target, task);
+  void runRecognition(target, task, current.preview, objectUrl);
+}
+
+/** 确认页点「确定」：这时才真正生成错题并入库 */
+function onReviewConfirm(values: RecognitionResult) {
+  const draft = review.value;
+  if (!draft) return;
+
+  addMistake({
+    subject: draft.subject,
+    chapter: draft.chapter,
+    topic: values.topic,
+    stem: values.stem,
+    myAnswer: values.myAnswer,
+    correctAnswer: values.correctAnswer,
+  });
+
+  if (subjectStore.list.some((s) => s.id === draft.subject)) {
+    subject.value = draft.subject;
+  }
+
+  discardReview();
+  setMood("happy", 2400);
+  say(`「${values.topic}」已经加入错题本啦～`, 3400);
+  activePanel.value = "book";
+}
+
+/** 取消确认：丢弃这次识别结果 */
+function onReviewCancel() {
+  discardReview();
+  setMood("idle");
+  say("这次先不入库，需要时再传一次就好～", 3200);
 }
 
 function onTargetCancel() {
@@ -351,6 +427,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cleanupPending();
+  discardReview();
   window.clearTimeout(hintTimer);
   window.clearTimeout(lockTimer);
   window.clearInterval(chatterTimer);
@@ -419,6 +496,16 @@ onBeforeUnmount(() => {
     @cancel="onTargetCancel"
     @capture="onDialogCapture"
     @confirm="onTargetConfirm"
+  />
+
+  <RecognitionReview
+    :open="review !== null"
+    :subject="review?.subject ?? ''"
+    :chapter="review?.chapter ?? ''"
+    :preview="review?.preview ?? null"
+    :sample="review?.sample ?? null"
+    @cancel="onReviewCancel"
+    @confirm="onReviewConfirm"
   />
 
   <Transition name="hint">
