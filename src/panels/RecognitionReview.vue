@@ -61,7 +61,8 @@ const canConfirm = computed(() => {
         (item) =>
           item.stem.trim().length > 0 &&
           item.myAnswer.trim().length > 0 &&
-          item.correctAnswer.trim().length > 0,
+          item.correctAnswer.trim().length > 0 &&
+          item.analysis.trim().length > 0,
       )
     );
   }
@@ -73,7 +74,7 @@ const canConfirm = computed(() => {
 });
 
 function emptySubQuestion(): SubQuestion {
-  return { stem: "", myAnswer: "", correctAnswer: "" };
+  return { stem: "", myAnswer: "", correctAnswer: "", analysis: "" };
 }
 
 function fill() {
@@ -166,6 +167,7 @@ function confirm() {
         stem: item.stem.trim(),
         myAnswer: item.myAnswer.trim(),
         correctAnswer: item.correctAnswer.trim(),
+        analysis: item.analysis.trim(),
       }))
     : [];
   emit("confirm", {
@@ -176,7 +178,7 @@ function confirm() {
     subQuestions,
     myAnswer: isComposite.value ? "" : form.myAnswer.trim(),
     correctAnswer: isComposite.value ? "" : form.correctAnswer.trim(),
-    analysis: form.analysis.trim(),
+    analysis: isComposite.value ? "" : form.analysis.trim(),
   });
 }
 
@@ -263,7 +265,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                   manual
                     ? "手动录入不会经过识别，填好内容点「确定」就会加入错题本。"
                     : isComposite
-                      ? "已按一个小问一个子问题拆分；核对每道小题的题干和答案，也可以点 + 继续添加。"
+                      ? "已按一个小问一个子问题拆分；每道小题都有自己的题干、答案和题目解析，也可以点 + 继续添加。"
                       : isChoice
                         ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案；多选题可以点多个字母。"
                         : "识别结果可以直接修改；点「确定」后才会写入错题本。"
@@ -388,6 +390,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                   :placeholder="manual ? '填写正确答案' : '识别到的正确答案'"
                 />
               </label>
+
+              <label class="field">
+                <span class="label analysis-label">题目解析</span>
+                <textarea
+                  v-model="currentSub.analysis"
+                  rows="3"
+                  :placeholder="
+                    manual ? '填写这道小题的题目解析' : '识别到的题目解析'
+                  "
+                />
+              </label>
             </template>
           </div>
 
@@ -471,7 +484,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             </label>
           </template>
 
-          <label class="field">
+          <label v-if="!isComposite" class="field">
             <span class="label">题目解析</span>
             <textarea
               v-model="form.analysis"
@@ -863,6 +876,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
 .right-label {
   color: #199a58;
+}
+
+.analysis-label {
+  color: #b7791f;
 }
 
 .field textarea,

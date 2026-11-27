@@ -50,7 +50,10 @@ const emit = defineEmits<{
       <MistakeAnswers :mistake="mistake" detail />
     </section>
 
-    <section v-if="mistake.analysis" class="block analysis-block">
+    <section
+      v-if="mistake.analysis && mistake.type !== 'composite'"
+      class="block analysis-block"
+    >
       <h4>题目解析</h4>
       <p class="analysis-text">{{ mistake.analysis }}</p>
     </section>

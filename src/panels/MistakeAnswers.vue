@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type { Mistake } from "../data/types";
 import { optionKeys, optionLetter } from "../data/question";
+import SubQuestionView from "./SubQuestionView.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -51,28 +52,139 @@ const isMineOnly = (index: number) => isMine(index) && !isCorrect(index);
 const isCorrectOnly = (index: number) => isCorrect(index) && !isMine(index);
 const isBothSingle = (index: number) =>
   !multi.value && isMine(index) && isCorrect(index);
+
+/** 列表卡片里综合题按左右滑动展示，详情页仍然完整平铺 */
+const activeSub = ref(0);
+const slideDir = ref(1);
+const dragStart = ref<number | null>(null);
+const suppressClick = ref(false);
+const useCarousel = computed(
+  () => props.compact && !props.detail && subQuestions.value.length > 1,
+);
+const safeSub = computed(() =>
+  Math.min(
+    Math.max(activeSub.value, 0),
+    Math.max(subQuestions.value.length - 1, 0),
+  ),
+);
+
+function goSub(index: number) {
+  const total = subQuestions.value.length;
+  if (!total) return;
+  const next = Math.min(Math.max(index, 0), total - 1);
+  if (next === safeSub.value) return;
+  slideDir.value = next > safeSub.value ? 1 : -1;
+  activeSub.value = next;
+}
+
+function stepSub(delta: number) {
+  goSub(safeSub.value + delta);
+}
+
+function onSwipeStart(e: PointerEvent) {
+  if (!useCarousel.value) return;
+  dragStart.value = e.clientX;
+  suppressClick.value = false;
+}
+
+function onSwipeEnd(e: PointerEvent) {
+  if (dragStart.value === null) return;
+  const delta = e.clientX - dragStart.value;
+  dragStart.value = null;
+  if (Math.abs(delta) < 36) return;
+  suppressClick.value = true;
+  stepSub(delta < 0 ? 1 : -1);
+  // 有些手势结束后不会派发 click，避免把下一次正常点击吞掉
+  window.setTimeout(() => {
+    suppressClick.value = false;
+  }, 350);
+}
+
+function onSwipeCancel() {
+  dragStart.value = null;
+}
+
+/** 滑动结束后阻止卡片把这次手势当成点击而打开详情 */
+function onCompositeClick(e: MouseEvent) {
+  if (!suppressClick.value) return;
+  e.stopPropagation();
+  suppressClick.value = false;
+}
 </script>
 
 <template>
-  <div v-if="isComposite" class="composite" :class="{ compact, detail }">
-    <div
-      v-for="(sub, index) in subQuestions"
-      :key="index"
-      class="sub-item"
-    >
-      <div class="sub-head">题目{{ index + 1 }}</div>
-      <p class="sub-stem">{{ sub.stem }}</p>
-      <div class="sub-answers">
-        <div class="answer wrong">
-          <span class="answer-label">我的答案</span>
-          <span class="answer-text">{{ sub.myAnswer }}</span>
-        </div>
-        <div class="answer right">
-          <span class="answer-label">正确答案</span>
-          <span class="answer-text">{{ sub.correctAnswer }}</span>
-        </div>
+  <div
+    v-if="isComposite"
+    class="composite"
+    :class="{ compact, detail }"
+    @click="onCompositeClick"
+  >
+    <template v-if="useCarousel">
+      <div class="carousel-bar">
+        <button
+          type="button"
+          class="carousel-nav"
+          title="上一题"
+          :disabled="safeSub <= 0"
+          @click.stop="stepSub(-1)"
+        >
+          ‹
+        </button>
+        <span class="carousel-count">
+          题目 {{ safeSub + 1 }} / {{ subQuestions.length }}
+        </span>
+        <button
+          type="button"
+          class="carousel-nav"
+          title="下一题"
+          :disabled="safeSub >= subQuestions.length - 1"
+          @click.stop="stepSub(1)"
+        >
+          ›
+        </button>
       </div>
-    </div>
+
+      <div
+        class="carousel-viewport"
+        @pointerdown="onSwipeStart"
+        @pointerup="onSwipeEnd"
+        @pointercancel="onSwipeCancel"
+      >
+        <Transition
+          :name="slideDir === 1 ? 'sub-next' : 'sub-prev'"
+          mode="out-in"
+        >
+          <SubQuestionView
+            :key="safeSub"
+            :sub="subQuestions[safeSub]!"
+            :index="safeSub"
+            carousel
+          />
+        </Transition>
+      </div>
+
+      <div class="carousel-dots">
+        <button
+          v-for="(_, i) in subQuestions"
+          :key="i"
+          type="button"
+          class="carousel-dot"
+          :class="{ on: i === safeSub }"
+          :aria-label="`查看题目${i + 1}`"
+          @click.stop="goSub(i)"
+        />
+      </div>
+    </template>
+
+    <template v-else>
+      <SubQuestionView
+        v-for="(sub, index) in subQuestions"
+        :key="index"
+        :sub="sub"
+        :index="index"
+        :detail="detail"
+      />
+    </template>
   </div>
 
   <div v-else-if="isChoice" class="options" :class="{ compact, multi }">
@@ -123,70 +235,100 @@ const isBothSingle = (index: number) =>
   margin-top: 8px;
 }
 
-.sub-item {
-  padding: 8px 9px;
-  border: 1px solid rgba(245, 158, 11, 0.18);
-  border-radius: 10px;
-  background: rgba(245, 158, 11, 0.035);
+/* 列表卡片：小问左右滑动，不再整段瀑布流 */
+.carousel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
 }
 
-.sub-head {
-  margin-bottom: 4px;
+.carousel-count {
   font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-weight: 600;
   color: #b7791f;
 }
 
-.sub-stem {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: #2b3242;
-  word-break: break-word;
+.carousel-nav {
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.07);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: #b7791f;
+  cursor: pointer;
 }
 
-.sub-answers {
+.carousel-nav:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.carousel-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.carousel-viewport {
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.carousel-dots {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 5px;
-  margin-top: 6px;
 }
 
-.sub-answers .answer {
-  padding: 6px 8px;
+.carousel-dot {
+  width: 5px;
+  height: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(245, 158, 11, 0.28);
+  cursor: pointer;
 }
 
-.composite.compact .sub-stem {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+.carousel-dot.on {
+  width: 12px;
+  border-radius: 999px;
+  background: #d89a2b;
 }
 
-.composite.compact .sub-answers .answer-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  overflow: hidden;
+.sub-next-enter-active,
+.sub-next-leave-active,
+.sub-prev-enter-active,
+.sub-prev-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s ease;
 }
 
-.composite.detail .sub-item {
-  padding: 10px 11px;
+.sub-next-enter-from {
+  opacity: 0;
+  transform: translateX(18px);
 }
 
-.composite.detail .sub-stem {
-  font-size: 12.5px;
-  line-height: 1.7;
+.sub-next-leave-to {
+  opacity: 0;
+  transform: translateX(-18px);
 }
 
-.composite.detail .sub-answers .answer {
-  padding: 7px 10px;
+.sub-prev-enter-from {
+  opacity: 0;
+  transform: translateX(-18px);
 }
 
-.composite.detail .sub-answers .answer-text {
-  display: block;
-  overflow: visible;
+.sub-prev-leave-to {
+  opacity: 0;
+  transform: translateX(18px);
 }
 
 .options {

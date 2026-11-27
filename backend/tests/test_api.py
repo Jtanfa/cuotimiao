@@ -112,11 +112,13 @@ def test_create_composite_mistake(api):
                     "stem": "（1）判断该合同属于哪类履约义务。",
                     "myAnswer": "时段内",
                     "correctAnswer": "某一时段内履行的履约义务",
+                    "analysis": "客户在企业履约的同时即取得并消耗利益。",
                 },
                 {
                     "stem": "（2）编制相关会计分录。",
                     "myAnswer": "借：合同结算",
                     "correctAnswer": "借：合同结算；贷：主营业务收入",
+                    "analysis": "按履约进度确认收入。",
                 },
             ],
             "myAnswer": "",
@@ -131,7 +133,8 @@ def test_create_composite_mistake(api):
     assert created["correctAnswer"] == ""
     assert len(created["subQuestions"]) == 2
     assert created["subQuestions"][1]["myAnswer"] == "借：合同结算"
-    assert created["analysis"] == "按收入准则判断履约义务。"
+    assert created["subQuestions"][0]["analysis"].startswith("客户在企业履约")
+    assert created["analysis"] == ""
 
     detail = data_of(api.get(f"/api/v1/mistakes/{created['id']}"))
     assert detail["subQuestions"][0]["correctAnswer"] == "某一时段内履行的履约义务"

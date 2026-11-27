@@ -32,6 +32,8 @@ export interface SubQuestion {
   stem: string;
   myAnswer: string;
   correctAnswer: string;
+  /** 这道小问自己的题目解析 */
+  analysis: string;
 }
 
 export interface Mistake {

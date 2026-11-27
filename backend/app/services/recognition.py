@@ -84,11 +84,12 @@ RECOGNITION_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["stem", "myAnswer", "correctAnswer"],
+                "required": ["stem", "myAnswer", "correctAnswer", "analysis"],
                 "properties": {
                     "stem": {"type": "string"},
                     "myAnswer": ANSWER_SCHEMA,
                     "correctAnswer": ANSWER_SCHEMA,
+                    "analysis": {"type": "string"},
                 },
             },
         },
@@ -139,10 +140,11 @@ def build_user_prompt(subject_name: str, chapter_name: str, raw_text: str) -> st
         "一个大背景/材料下面有多个小问（如（1）（2）（3）、要求1/要求2、①②…），"
         "或页面上有多个“要求”页签 → questionType=composite。\n"
         "2. 综合题：stem 填所有小问共用的背景/材料；subQuestions 按顺序逐个填写每个小问的"
-        "题干 stem、学生作答 myAnswer、正确答案 correctAnswer。"
+        "题干 stem、学生作答 myAnswer、正确答案 correctAnswer、题目解析 analysis。"
         "不要把多个小问合并成一个大答案，也不要把背景重复塞进每个小问。\n"
-        "3. 如果图片里有“题目解析 / 答案解析 / 解析 / 考点”等内容，原样放进 analysis；"
-        "没有就留空，不要自己编解析。\n"
+        "3. 如果图片里有“题目解析 / 答案解析 / 解析 / 考点”等内容：简答题、选择题原样放进"
+        "顶层 analysis；综合题放进对应小问的 subQuestions[].analysis，顶层 analysis 留空。"
+        "没有解析就留空，不要自己编。\n"
         "4. 选择题 options 按 A/B/C/D 顺序，去掉“A.”这类前缀。"
         "学生作答放 myAnswer；老师红笔批改、对勾、叉号、“正确答案/参考答案”标记放 correctAnswer。\n"
         '5. 多选题返回全部选项字母，排序去重，例如 ["A","C"]。\n'
@@ -191,6 +193,7 @@ class RawSubQuestion(BaseModel):
     stem: str = ""
     myAnswer: RawAnswer = Field(default_factory=RawAnswer)
     correctAnswer: RawAnswer = Field(default_factory=RawAnswer)
+    analysis: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -201,6 +204,7 @@ class RawSubQuestion(BaseModel):
             return {}
         data = dict(value)
         data["stem"] = str(data.get("stem") or data.get("question") or data.get("title") or "")
+        data["analysis"] = str(data.get("analysis") or data.get("explanation") or "")
         return data
 
 
@@ -381,6 +385,7 @@ class MockRecognizer:
                         "stem": str(item.get("stem") or ""),
                         "myAnswer": {"text": str(item.get("myAnswer") or "")},
                         "correctAnswer": {"text": str(item.get("correctAnswer") or "")},
+                        "analysis": str(item.get("analysis") or sample.analysis or ""),
                     }
                 )
         else:
@@ -626,7 +631,8 @@ def normalize_recognition(
             sub_stem = sub.stem.strip()
             sub_mine = sub.myAnswer.text.strip()
             sub_correct = sub.correctAnswer.text.strip()
-            if not (sub_stem or sub_mine or sub_correct):
+            sub_analysis = sub.analysis.strip()
+            if not (sub_stem or sub_mine or sub_correct or sub_analysis):
                 continue
             if source == "both":
                 if not sub_mine:
@@ -653,11 +659,14 @@ def normalize_recognition(
                     warnings.append(f"题目 {index} 未识别到答案，请手动填写。")
             if not sub_stem:
                 warnings.append(f"题目 {index} 没有识别到子问题题干，请手动填写。")
+            if not sub_analysis:
+                warnings.append(f"题目 {index} 没有识别到题目解析，请手动填写。")
             sub_questions.append(
                 SubQuestionOut(
                     stem=sub_stem,
                     myAnswer=sub_mine,
                     correctAnswer=sub_correct,
+                    analysis=sub_analysis,
                 )
             )
 
@@ -671,7 +680,7 @@ def normalize_recognition(
                 subQuestions=sub_questions,
                 myAnswer="",
                 correctAnswer="",
-                analysis=analysis,
+                analysis="",
                 myAnswerKeys=[],
                 correctAnswerKeys=[],
                 detectedAnswer="",

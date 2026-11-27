@@ -87,18 +87,21 @@ class SubQuestionOut(BaseModel):
     stem: str
     myAnswer: str
     correctAnswer: str
+    analysis: str
 
 
 class SubQuestionIn(BaseModel):
     stem: str = ""
     myAnswer: str = ""
     correctAnswer: str = ""
+    analysis: str = ""
 
     @model_validator(mode="after")
     def trim(self):
         self.stem = (self.stem or "").strip()
         self.myAnswer = (self.myAnswer or "").strip()
         self.correctAnswer = (self.correctAnswer or "").strip()
+        self.analysis = (self.analysis or "").strip()
         return self
 
 
@@ -145,7 +148,9 @@ class MistakeCreate(BaseModel):
         self.analysis = (self.analysis or "").strip()
         self.options = [item.strip() for item in self.options if item and item.strip()]
         self.subQuestions = [
-            item for item in self.subQuestions if item.stem or item.myAnswer or item.correctAnswer
+            item
+            for item in self.subQuestions
+            if item.stem or item.myAnswer or item.correctAnswer or item.analysis
         ]
         if not self.stem:
             raise ValueError("题干不能为空")
@@ -160,8 +165,11 @@ class MistakeCreate(BaseModel):
                     raise ValueError(f"题目 {index} 不能没有我的答案")
                 if not item.correctAnswer:
                     raise ValueError(f"题目 {index} 不能没有正确答案")
+                if not item.analysis:
+                    raise ValueError(f"题目 {index} 不能没有题目解析")
             self.myAnswer = ""
             self.correctAnswer = ""
+            self.analysis = ""
             return self
 
         self.subQuestions = []

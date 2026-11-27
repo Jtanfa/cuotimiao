@@ -159,7 +159,7 @@ def _normalize_options(options: list[str]) -> list[str]:
 
 
 def _clean_sub_questions(items) -> list[dict]:
-    """综合题的每个子问题都必须有题干、我的答案和正确答案。"""
+    """综合题的每个子问题都必须有题干、我的答案、正确答案和题目解析。"""
     cleaned: list[dict] = []
     for index, item in enumerate(items or [], start=1):
         if hasattr(item, "model_dump"):
@@ -167,7 +167,8 @@ def _clean_sub_questions(items) -> list[dict]:
         stem = str(item.get("stem") or "").strip()
         my_answer = str(item.get("myAnswer") or "").strip()
         correct_answer = str(item.get("correctAnswer") or "").strip()
-        if not (stem or my_answer or correct_answer):
+        analysis = str(item.get("analysis") or "").strip()
+        if not (stem or my_answer or correct_answer or analysis):
             continue
         if not stem:
             raise BusinessError(12005, f"题目 {index} 不能没有子问题题干", 400)
@@ -175,11 +176,14 @@ def _clean_sub_questions(items) -> list[dict]:
             raise BusinessError(12005, f"题目 {index} 不能没有我的答案", 400)
         if not correct_answer:
             raise BusinessError(12005, f"题目 {index} 不能没有正确答案", 400)
+        if not analysis:
+            raise BusinessError(12005, f"题目 {index} 不能没有题目解析", 400)
         cleaned.append(
             {
                 "stem": stem,
                 "myAnswer": my_answer,
                 "correctAnswer": correct_answer,
+                "analysis": analysis,
             }
         )
     if not cleaned:
@@ -269,7 +273,9 @@ def update_mistake(db: Session, mistake_id: int, payload: MistakeUpdate) -> Mist
         if not stem:
             raise BusinessError(42200, "题干不能为空", 422)
         mistake.stem = stem
-    if "analysis" in data:
+    if new_type == "composite":
+        mistake.analysis = ""
+    elif "analysis" in data:
         mistake.analysis = (data["analysis"] or "").strip()
 
     if new_type == "composite":
@@ -371,6 +377,8 @@ def mistake_to_out(mistake: Mistake) -> MistakeOut:
         [item for item in mistake.summaries if not item.is_deleted],
         key=lambda item: (item.sort_order, item.created_at),
     )
+    # 兼容旧数据：早期综合题只有顶层解析，读取时补到每个子问题上
+    legacy_analysis = mistake.analysis if mistake.type == "composite" else ""
     return MistakeOut(
         id=mistake.id,
         subjectId=mistake.subject_id,
@@ -386,12 +394,13 @@ def mistake_to_out(mistake: Mistake) -> MistakeOut:
                 "stem": str(item.get("stem") or ""),
                 "myAnswer": str(item.get("myAnswer") or ""),
                 "correctAnswer": str(item.get("correctAnswer") or ""),
+                "analysis": str(item.get("analysis") or legacy_analysis),
             }
             for item in (mistake.sub_questions or [])
         ],
         myAnswer=mistake.my_answer,
         correctAnswer=mistake.correct_answer,
-        analysis=mistake.analysis,
+        analysis="" if mistake.type == "composite" else mistake.analysis,
         summary=[summary_to_out(item) for item in summaries],
         understood=mistake.understood,
         understoodAt=format_local(mistake.understood_at),

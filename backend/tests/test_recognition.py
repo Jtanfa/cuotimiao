@@ -130,11 +130,13 @@ def test_composite_recognition_splits_sub_questions():
                     "stem": "（1）分析 A 公司与乙公司签订的合同属于某一时段内履行的履约义务还是某一时点履行的履约义务。",
                     "myAnswer": {"text": "属于某一时段内履行的履约义务。"},
                     "correctAnswer": {"text": "属于在某一时段内履行的履约义务。"},
+                    "analysis": "客户在企业履约的同时即取得并消耗企业履约所带来的经济利益。",
                 },
                 {
                     "stem": "（2）编制 A 公司 2024 年相关的会计分录。",
                     "myAnswer": {"text": "借：合同结算……"},
                     "correctAnswer": {"text": "借：合同结算 370；贷：主营业务收入 370。"},
+                    "analysis": "按履约进度确认收入并结转成本。",
                 },
             ],
             "analysis": "本题考查收入准则中履约义务的判断和合同结算的会计处理。",
@@ -149,5 +151,7 @@ def test_composite_recognition_splits_sub_questions():
     assert len(result.subQuestions) == 2
     assert result.subQuestions[0].stem.startswith("（1）")
     assert result.subQuestions[1].correctAnswer.startswith("借：合同结算")
-    assert result.analysis.startswith("本题考查")
+    assert result.subQuestions[0].analysis.startswith("客户在企业履约")
+    assert result.subQuestions[1].analysis.startswith("按履约进度")
+    assert result.analysis == ""
     assert result.answerMode == "unknown"
