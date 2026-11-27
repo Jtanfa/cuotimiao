@@ -16,7 +16,6 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  back: [];
   save: [items: SummaryItem[]];
   understood: [];
 }>();
@@ -24,10 +23,6 @@ const emit = defineEmits<{
 
 <template>
   <div class="mistake-detail">
-    <button type="button" class="back" @click="emit('back')">
-      <span class="arrow">‹</span> 返回列表
-    </button>
-
     <div class="head">
       <div class="tags">
         <span class="subject-tag">{{ mistake.subject }}</span>
@@ -79,32 +74,6 @@ const emit = defineEmits<{
   --accent: #4a6cf7;
   --accent-soft: rgba(74, 108, 247, 0.1);
   padding-bottom: 4px;
-}
-
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-bottom: 10px;
-  padding: 4px 10px 4px 7px;
-  border: 1px solid rgba(43, 50, 66, 0.1);
-  border-radius: 999px;
-  background: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  color: #5a6377;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.back:hover {
-  background: rgba(43, 50, 66, 0.05);
-  color: #2b3242;
-}
-
-.arrow {
-  font-size: 15px;
-  line-height: 1;
 }
 
 .head {

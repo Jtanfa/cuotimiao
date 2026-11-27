@@ -6,7 +6,7 @@ import MistakeSummary from "./MistakeSummary.vue";
 import MistakeDetail from "./MistakeDetail.vue";
 import { updateMistakeSummary } from "../data/store";
 import type { Mistake } from "../data/mock";
-import { formatMistakeDateTime } from "../data/time";
+import { formatMistakeDate } from "../data/time";
 
 const props = defineProps<{
   open: boolean;
@@ -85,12 +85,13 @@ watch(
   <FloatingPanel
     :open="open"
     :anchor="anchor"
-    :title="selected ? '题目详情' : '已掌握归档'"
+    title="已掌握归档"
     :subtitle="subtitle"
-    :icon="selected ? '📝' : '🗂️'"
+    icon="🗂️"
     tone="green"
     :width="430"
     :height="640"
+    :headless="!!selected"
     @close="emit('close')"
   >
     <template #actions>
@@ -107,7 +108,6 @@ watch(
         :understood="selected.understood"
         :level="3"
         :archived-at="selected.understoodAt ?? selected.createdAt"
-        @back="selected = null"
         @save="updateMistakeSummary(selected.id, $event)"
       />
 
@@ -119,7 +119,7 @@ watch(
           :class="{ on: chapterFilter === '全部' }"
           @click="chapterFilter = '全部'"
         >
-          全部章节 <em>{{ archived.length }}</em>
+          全部 <em>{{ archived.length }}</em>
         </button>
         <button
           v-for="c in chapterOptions"
@@ -163,6 +163,9 @@ watch(
               <span class="subject-tag">{{ m.subject }}</span>
               <span class="chapter-tag">{{ m.chapter }}</span>
               <span class="topic">{{ m.topic }}</span>
+              <span class="date">
+                掌握 {{ formatMistakeDate(m.understoodAt ?? m.createdAt) }}
+              </span>
             </div>
             <ProgressBadge :level="3" />
           </div>
@@ -187,11 +190,6 @@ watch(
               :understood="true"
               @save="updateMistakeSummary(m.id, $event)"
             />
-          </div>
-
-          <div class="archived-at">
-            <span>掌握于 {{ formatMistakeDateTime(m.understoodAt ?? m.createdAt) }}</span>
-            <span class="tap-hint">点击查看详情 ›</span>
           </div>
         </article>
       </div>
@@ -248,14 +246,14 @@ watch(
 }
 
 .chapter-chip.on {
-  border-color: rgba(34, 197, 94, 0.4);
-  background: rgba(34, 197, 94, 0.09);
-  color: #15803d;
+  border-color: rgba(74, 108, 247, 0.4);
+  background: rgba(74, 108, 247, 0.08);
+  color: #4a6cf7;
   font-weight: 600;
 }
 
 .chapter-chip.on em {
-  color: #199a58;
+  color: #4a6cf7;
 }
 
 .empty {
@@ -289,11 +287,11 @@ watch(
 }
 
 .card {
-  padding: 12px 13px 11px;
+  padding: 12px 13px;
   border-radius: 14px;
   background: #fff;
-  border: 1px solid rgba(34, 197, 94, 0.14);
-  box-shadow: 0 2px 8px rgba(23, 32, 52, 0.04);
+  border: 1px solid rgba(43, 50, 66, 0.08);
+  box-shadow: 0 2px 8px rgba(23, 32, 52, 0.05);
   cursor: pointer;
   transition:
     border-color 0.18s ease,
@@ -302,26 +300,26 @@ watch(
 }
 
 .card:hover {
-  border-color: rgba(34, 197, 94, 0.36);
+  border-color: rgba(74, 108, 247, 0.28);
   box-shadow: 0 8px 20px rgba(23, 32, 52, 0.1);
   transform: translateY(-1px);
 }
 
 .card:focus-visible {
-  outline: 2px solid rgba(34, 197, 94, 0.5);
+  outline: 2px solid rgba(74, 108, 247, 0.55);
   outline-offset: 2px;
 }
 
 .card-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .card-title {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
@@ -355,16 +353,21 @@ watch(
   background: rgba(74, 108, 247, 0.1);
 }
 
+.date {
+  flex: none;
+  font-size: 10.5px;
+  color: #a3aab9;
+}
+
 .stem {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
   margin: 9px 0 10px;
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 12.5px;
   line-height: 1.7;
-  color: #2b3242;
+  color: #3c4459;
   word-break: break-word;
 }
 
@@ -408,25 +411,6 @@ watch(
   min-width: 0;
   color: #4a5266;
   word-break: break-word;
-}
-
-.archived-at {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px dashed rgba(43, 50, 66, 0.09);
-  font-size: 10px;
-  color: #a3aab9;
-}
-
-.tap-hint {
-  flex: none;
-  font-size: 10px;
-  font-weight: 600;
-  color: #199a58;
 }
 
 .panel-page-enter-active,

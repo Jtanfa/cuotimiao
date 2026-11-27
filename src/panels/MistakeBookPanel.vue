@@ -154,12 +154,13 @@ watch(
   <FloatingPanel
     :open="props.open"
     :anchor="props.anchor"
-    :title="selected ? '题目详情' : `${subject}错题本`"
+    :title="`${subject}错题本`"
     :subtitle="subtitle"
-    :icon="selected ? '📝' : '📒'"
+    icon="📒"
     tone="blue"
     :width="430"
     :height="624"
+    :headless="!!selected"
     @close="emit('close')"
   >
     <template #actions>
@@ -200,7 +201,6 @@ watch(
         :mistake="selected"
         :understood="selected.understood"
         :level="progressOf(selected)"
-        @back="selected = null"
         @save="updateMistakeSummary(selected.id, $event)"
         @understood="markUnderstood(selected.id)"
       />

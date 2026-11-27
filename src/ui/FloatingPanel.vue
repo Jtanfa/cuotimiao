@@ -13,6 +13,8 @@ const props = withDefaults(
     width?: number;
     height?: number;
     minHeight?: number;
+    /** 详情页等场景只保留右上角关闭按钮 */
+    headless?: boolean;
   }>(),
   {
     subtitle: "",
@@ -21,6 +23,7 @@ const props = withDefaults(
     width: 424,
     height: 620,
     minHeight: 380,
+    headless: false,
   },
 );
 
@@ -59,7 +62,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       @pointerdown.stop
       @pointerup.stop
     >
-      <header class="head">
+      <header v-if="!headless" class="head">
         <div class="icon">{{ icon }}</div>
         <div class="titles">
           <div class="title">{{ title }}</div>
@@ -69,7 +72,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <button class="close" title="关闭" @click="emit('close')">✕</button>
       </header>
 
-      <div class="body">
+      <header v-else class="headless">
+        <button class="close" title="关闭" @click="emit('close')">✕</button>
+      </header>
+
+      <div class="body" :class="{ 'body-headless': headless }">
         <slot />
       </div>
 
@@ -162,6 +169,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   color: #2b3242;
 }
 
+.headless {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 8px 10px 0;
+}
+
 .body {
   flex: 1;
   min-height: 0;
@@ -169,6 +183,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   padding: 14px;
   scrollbar-width: thin;
   scrollbar-color: rgba(43, 50, 66, 0.18) transparent;
+}
+
+.body-headless {
+  padding-top: 4px;
 }
 
 .body::-webkit-scrollbar {

@@ -22,10 +22,16 @@ import type { PanelName } from "./ui/types";
 const { mood, bubble, say, setMood } = usePetState();
 
 const activePanel = ref<PanelName>(null);
+/** 桌宠脚下菜单里的学科，只由桌宠菜单自己切换 */
 const subject = ref<Subject>("数学");
+/** 错题本自己的学科筛选，和桌宠菜单互不影响 */
+const bookSubject = ref<Subject>("数学");
 const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
 const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
+const bookMistakes = computed(
+  () => subjectStore.mistakes[bookSubject.value] ?? [],
+);
 const allMistakes = computed(() =>
   Object.values(subjectStore.mistakes).flat(),
 );
@@ -280,7 +286,7 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
 
   const { task, objectUrl } = current;
   if (subjectStore.list.some((s) => s.id === target.subject)) {
-    subject.value = target.subject;
+    bookSubject.value = target.subject;
   }
 
   pickerOpen.value = false;
@@ -306,7 +312,7 @@ function onReviewConfirm(values: RecognitionResult) {
   });
 
   if (subjectStore.list.some((s) => s.id === draft.subject)) {
-    subject.value = draft.subject;
+    bookSubject.value = draft.subject;
   }
 
   discardReview();
@@ -464,9 +470,9 @@ onBeforeUnmount(() => {
   <MistakeBookPanel
     :open="activePanel === 'book'"
     :anchor="petRect"
-    :subject="subject"
-    :mistakes="mistakes"
-    @subject="changeSubject"
+    :subject="bookSubject"
+    :mistakes="bookMistakes"
+    @subject="bookSubject = $event"
     @close="closePanel"
   />
 
