@@ -1,23 +1,25 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
-import type { Subject } from "../data/mock";
-import { addSubject, subjectStore } from "../data/store";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { addSubject, subjectNameOf, subjectStore } from "../data/store";
+import type { SubjectId } from "../data/types";
 import type { PanelName } from "../ui/types";
 
 const props = defineProps<{
-  subject: Subject;
+  subject: SubjectId;
   activePanel: PanelName;
   processing: boolean;
 }>();
 
 const emit = defineEmits<{
   open: [panel: Exclude<PanelName, null>];
-  subject: [subject: Subject];
+  subject: [subject: SubjectId];
   record: [];
 }>();
 
 const pickerOpen = ref(false);
 const root = ref<HTMLElement>();
+
+const subjectName = computed(() => subjectNameOf(props.subject));
 
 const adding = ref(false);
 const newName = ref("");
@@ -28,7 +30,7 @@ function togglePicker() {
   pickerOpen.value = !pickerOpen.value;
 }
 
-function choose(id: Subject) {
+function choose(id: SubjectId) {
   pickerOpen.value = false;
   if (id !== props.subject) emit("subject", id);
 }
@@ -47,16 +49,15 @@ function cancelAdd() {
   addError.value = "";
 }
 
-function submitAdd() {
-  const result = addSubject(newName.value, "📚");
+async function submitAdd() {
+  const result = await addSubject(newName.value, "📚");
   if (!result.ok) {
     addError.value = result.error;
     return;
   }
-  const id = newName.value.trim();
   adding.value = false;
   pickerOpen.value = false;
-  emit("subject", id);
+  emit("subject", result.subject.id);
 }
 
 function onDocPointerDown(e: PointerEvent) {
@@ -111,7 +112,7 @@ onBeforeUnmount(() =>
         <path d="M8 4.4C6.8 3.4 5.3 3 3.4 3H2.5v9.8h1c1.8 0 3.3.4 4.5 1.3V4.4Z" />
         <path d="M8 4.4C9.2 3.4 10.7 3 12.6 3h.9v9.8h-1c-1.8 0-3.3.4-4.5 1.3V4.4Z" />
       </svg>
-      {{ subject }}
+      {{ subjectName }}
       <span class="chev" :class="{ up: pickerOpen }">▾</span>
     </button>
     <Transition name="subject">
@@ -128,7 +129,7 @@ onBeforeUnmount(() =>
               :class="{ current: s.id === subject }"
               @click="choose(s.id)"
             >
-              <span class="name">{{ s.id }}</span>
+              <span class="name">{{ s.name }}</span>
               <span v-if="s.id === subject" class="check">✓</span>
             </button>
           </div>

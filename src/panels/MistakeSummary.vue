@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import SummaryEditor from "./SummaryEditor.vue";
-import type { SummaryItem } from "../data/mock";
+import type { SummaryItem } from "../data/types";
 import { formatMistakeDateTime } from "../data/time";
 
 const props = withDefaults(
   defineProps<{
     items: SummaryItem[];
     createdAt: string;
-    updatedAt?: string;
+    updatedAt?: string | null;
     understood: boolean;
     defaultExpanded?: boolean;
   }>(),

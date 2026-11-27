@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import type { SummaryItem } from "../data/mock";
+import type { SummaryItem } from "../data/types";
 import { formatMistakeDateTime, nowLocalIso } from "../data/time";
 
 const props = defineProps<{
@@ -10,6 +10,7 @@ const props = defineProps<{
 const emit = defineEmits<{ save: [items: SummaryItem[]] }>();
 
 interface DraftItem {
+  id?: number;
   text: string;
   createdAt?: string;
 }
@@ -20,6 +21,7 @@ const draft = ref<DraftItem[]>([]);
 function start() {
   draft.value = props.items.length
     ? props.items.map((item) => ({
+        id: item.id,
         text: item.text,
         createdAt: item.createdAt,
       }))
@@ -41,13 +43,15 @@ function remove(i: number) {
 }
 
 function save() {
-  const next = draft.value
+  const next: SummaryItem[] = draft.value
     .map((item) => ({
+      id: item.id,
       text: item.text.trim(),
       createdAt: item.createdAt,
     }))
     .filter((item) => item.text)
     .map((item) => ({
+      id: item.id,
       text: item.text,
       createdAt: item.createdAt ?? nowLocalIso(),
     }));

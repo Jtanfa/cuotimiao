@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import DesktopBackdrop from "./desktop/DesktopBackdrop.vue";
 import PetWidget from "./pet/PetWidget.vue";
 import ChatPanel from "./chat/ChatPanel.vue";
@@ -10,14 +10,27 @@ import TargetPickerDialog from "./panels/TargetPickerDialog.vue";
 import RecognitionReview from "./panels/RecognitionReview.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
-import type { Subject } from "./data/mock";
-import { mockRecognition, type RecognitionResult } from "./data/recognition";
+import type {
+  RecognitionResult,
+  SubjectId,
+  TargetSelection,
+} from "./data/types";
+import { ApiError } from "./api/client";
+import { api } from "./api";
 import {
   presetRange,
   type DateRange,
   type PanelFilterRequest,
 } from "./data/dateRange";
-import { addMistake, createEmptyStats, subjectStore } from "./data/store";
+import {
+  addMistake,
+  createEmptyStats,
+  fetchStats,
+  loadMistakes,
+  loadSubjects,
+  subjectNameOf,
+  subjectStore,
+} from "./data/store";
 import {
   captureScreen,
   screenshotErrorText,
@@ -28,42 +41,50 @@ const { mood, bubble, say, setMood } = usePetState();
 
 const activePanel = ref<PanelName>(null);
 /** 桌宠脚下菜单里的学科，只由桌宠菜单自己切换 */
-const subject = ref<Subject>("数学");
+const subjectId = ref<SubjectId>(0);
 /** 错题本自己的学科筛选，和桌宠菜单互不影响 */
-const bookSubject = ref<Subject>("数学");
+const bookSubjectId = ref<SubjectId>(0);
 /** 归档页自己的学科筛选；每次打开默认跟随桌宠脚下的学科 */
-const archiveSubject = ref<Subject>("数学");
+const archiveSubjectId = ref<SubjectId>(0);
 /** 列表页的章节 / 时间筛选请求；nonce 变化时面板重新应用 */
 const bookFilter = ref<PanelFilterRequest>({
-  chapter: "全部",
+  chapterId: 0,
   range: null,
   nonce: 0,
 });
 const archiveFilter = ref<PanelFilterRequest>({
-  chapter: "全部",
+  chapterId: 0,
   range: null,
   nonce: 0,
 });
 let filterSeq = 0;
 
 function nextFilter(
-  chapter = "全部",
+  chapterId = 0,
   range: DateRange | null = null,
 ): PanelFilterRequest {
-  return { chapter, range, nonce: ++filterSeq };
+  return { chapterId, range, nonce: ++filterSeq };
 }
 const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
-const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
+const subjectName = computed(() => subjectNameOf(subjectId.value));
+const mistakes = computed(() => subjectStore.mistakes[subjectId.value] ?? []);
 const bookMistakes = computed(
-  () => subjectStore.mistakes[bookSubject.value] ?? [],
+  () => subjectStore.mistakes[bookSubjectId.value] ?? [],
 );
-const allMistakes = computed(() =>
-  Object.values(subjectStore.mistakes).flat(),
+const archiveMistakes = computed(
+  () => subjectStore.mistakes[archiveSubjectId.value] ?? [],
 );
 const stats = computed(
-  () => subjectStore.stats[subject.value] ?? createEmptyStats(subject.value),
+  () => subjectStore.stats[subjectId.value] ?? createEmptyStats(subjectName.value),
 );
+
+/** 桌宠切换科目时，重新拉取该科目的错题和统计 */
+watch(subjectId, (id) => {
+  if (!id) return;
+  void loadMistakes(id, true);
+  void fetchStats(id);
+});
 
 const capturing = ref(false);
 const dialogError = ref("");
@@ -78,11 +99,13 @@ interface PendingSubmission {
 
 const pending = ref<PendingSubmission | null>(null);
 const pickerOpen = ref(false);
-const pickerDefaultSubject = ref<Subject>("数学");
+const pickerDefaultSubject = ref<SubjectId>(0);
 
 interface RecognitionDraft {
-  subject: string;
-  chapter: string;
+  subjectId: SubjectId;
+  chapterId: number;
+  subjectName: string;
+  chapterName: string;
   preview: string | null;
   objectUrl: string | null;
   mode: "recognize" | "manual";
@@ -101,12 +124,17 @@ let chatterTimer: number | undefined;
 
 /** 同一时间只允许一道题在识别，结束后（或超时/异常）才解锁 */
 const processing = ref(false);
-const PROCESS_TIMEOUT = 30_000;
+/** 后端识别超时是 30 秒，前端多留 5 秒兜底 */
+const PROCESS_TIMEOUT = 35_000;
 const BUSY_LINE = "上一道题还在处理中，等它结束再交新的吧～";
 let activeRun = 0;
 let lockTimer: number | undefined;
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function errorText(error: unknown) {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "处理出错了，请稍后再试";
+}
 
 function cleanupPending() {
   if (pending.value?.objectUrl) {
@@ -190,47 +218,65 @@ function togglePanel(name: Exclude<PanelName, null>) {
     setMood("idle");
     return;
   }
+  // 科目还没加载完时不打开业务面板
+  if (!subjectId.value) return;
   // 从桌宠菜单进入时带上当前学科，其余筛选条件保持默认
   if (name === "book") {
-    bookSubject.value = subject.value;
+    bookSubjectId.value = subjectId.value;
     bookFilter.value = nextFilter();
+    void loadMistakes(bookSubjectId.value, true);
   } else if (name === "archive") {
-    archiveSubject.value = subject.value;
+    archiveSubjectId.value = subjectId.value;
     archiveFilter.value = nextFilter();
+    void loadMistakes(archiveSubjectId.value, true);
+  } else if (name === "analysis") {
+    void fetchStats(subjectId.value);
   }
   activePanel.value = name;
+}
+
+/** 页面内切换科目：只换列表筛选，不改桌宠脚下的学科 */
+function changeBookSubject(id: SubjectId) {
+  bookSubjectId.value = id;
+  void loadMistakes(id, true);
+}
+
+function changeArchiveSubject(id: SubjectId) {
+  archiveSubjectId.value = id;
+  void loadMistakes(id, true);
 }
 
 /** 数据分析点击统计卡：带着科目 / 章节（和今日条件）跳到错题本或归档 */
 function onAnalysisJump(payload: {
   target: "book" | "archive";
-  chapter: string;
+  chapterId: number;
   today: boolean;
 }) {
   hideHint();
-  const chapter = payload.chapter || "全部";
   if (payload.target === "book") {
-    bookSubject.value = subject.value;
+    bookSubjectId.value = subjectId.value;
     bookFilter.value = nextFilter(
-      chapter,
+      payload.chapterId,
       payload.today ? presetRange("today") : null,
     );
+    void loadMistakes(bookSubjectId.value, true);
     activePanel.value = "book";
   } else {
-    archiveSubject.value = subject.value;
-    archiveFilter.value = nextFilter(chapter, null);
+    archiveSubjectId.value = subjectId.value;
+    archiveFilter.value = nextFilter(payload.chapterId, null);
+    void loadMistakes(archiveSubjectId.value, true);
     activePanel.value = "archive";
   }
   setMood("happy", 1200);
 }
 
-function changeSubject(next: Subject) {
-  if (next === subject.value) return;
+function changeSubject(next: SubjectId) {
+  if (next === subjectId.value) return;
   if (!subjectStore.list.some((s) => s.id === next)) return;
-  subject.value = next;
+  subjectId.value = next;
   hideHint();
   setMood("happy", 1400);
-  say(`切到「${next}」啦，错题都重新整理好了～`, 2600);
+  say(`切到「${subjectNameOf(next)}」啦，错题都重新整理好了～`, 2600);
 }
 
 function onTap() {
@@ -281,7 +327,7 @@ function startSubmission(
   }
 
   pending.value = { label, source, preview, objectUrl, file };
-  pickerDefaultSubject.value = subject.value;
+  pickerDefaultSubject.value = subjectId.value;
   pickerOpen.value = true;
   dialogError.value = "";
   setMood("idle");
@@ -294,30 +340,44 @@ function startSubmission(
   return true;
 }
 
-/** 归类完成后后台处理，识别成功后打开确认页 */
+/** 归类完成后调用后端识别，成功后打开确认页 */
 async function runRecognition(
-  target: { subject: string; chapter: string },
+  target: TargetSelection,
   task: number,
   preview: string | null,
   objectUrl: string | null,
+  file: File | null,
 ) {
   hideHint();
 
   try {
     setMood("thinking");
-    await wait(2600);
+    say("正在识别题目，稍等一下～", 4000);
+
+    if (!file) {
+      throw new Error("没有可识别的图片，请重新截图");
+    }
+
+    const form = new FormData();
+    form.append("subjectId", String(target.subjectId));
+    form.append("chapterId", String(target.chapterId));
+    form.append("image", file, file.name || "question.jpg");
+
+    const result = await api.recognize(form);
     if (!isTaskAlive(task)) {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       return;
     }
 
     review.value = {
-      subject: target.subject,
-      chapter: target.chapter,
+      subjectId: target.subjectId,
+      chapterId: target.chapterId,
+      subjectName: target.subjectName,
+      chapterName: target.chapterName,
       preview,
       objectUrl,
       mode: "recognize",
-      sample: mockRecognition(target.subject, target.chapter),
+      sample: result,
     };
 
     // 识别已经成功，接下来是用户核对时间：先解锁任务位，确认页自己挡住新的提交
@@ -326,17 +386,17 @@ async function runRecognition(
     releaseTask(task);
     setMood("happy", 2600);
     say("识别完成～核对一下题干和答案，确认后就能入库啦。", 5200);
-  } catch {
+  } catch (error) {
     if (isTaskAlive(task)) {
-      setMood("confused", 2000);
-      say("处理出错了，已经解除锁定，可以重新提交～", 4200);
+      setMood("confused", 2200);
+      say(`${errorText(error)}，已经解除锁定，可以重新提交～`, 5200);
       releaseTask(task);
     }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 }
 
-function onTargetConfirm(target: { subject: string; chapter: string }) {
+function onTargetConfirm(target: TargetSelection) {
   const current = pending.value;
   if (!current) {
     pickerOpen.value = false;
@@ -354,25 +414,23 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
     return;
   }
 
-  const { objectUrl } = current;
-  if (subjectStore.list.some((s) => s.id === target.subject)) {
-    bookSubject.value = target.subject;
-  }
+  const { objectUrl, file, preview } = current;
+  bookSubjectId.value = target.subjectId;
 
   pickerOpen.value = false;
   pending.value = null;
   activePanel.value = null;
 
-  void runRecognition(target, task, current.preview, objectUrl);
+  void runRecognition(target, task, preview, objectUrl, file);
 }
 
 /** 归类框点「手动录入」：不跑识别，直接打开空白确认页 */
-function onManualRecord(target: { subject: string; chapter: string }) {
+function onManualRecord(target: TargetSelection) {
   if (!pending.value) {
     pickerOpen.value = false;
     return;
   }
-  if (!subjectStore.list.some((s) => s.id === target.subject)) {
+  if (!subjectStore.list.some((s) => s.id === target.subjectId)) {
     cleanupPending();
     return;
   }
@@ -380,8 +438,10 @@ function onManualRecord(target: { subject: string; chapter: string }) {
   cleanupPending();
 
   review.value = {
-    subject: target.subject,
-    chapter: target.chapter,
+    subjectId: target.subjectId,
+    chapterId: target.chapterId,
+    subjectName: target.subjectName,
+    chapterName: target.chapterName,
     preview: null,
     objectUrl: null,
     mode: "manual",
@@ -392,6 +452,7 @@ function onManualRecord(target: { subject: string; chapter: string }) {
       options: [],
       myAnswer: "",
       correctAnswer: "",
+      warnings: [],
     },
   };
 
@@ -401,29 +462,33 @@ function onManualRecord(target: { subject: string; chapter: string }) {
 }
 
 /** 确认页点「确定」：这时才真正生成错题并入库 */
-function onReviewConfirm(values: RecognitionResult) {
+async function onReviewConfirm(values: RecognitionResult) {
   const draft = review.value;
   if (!draft) return;
 
-  addMistake({
-    subject: draft.subject,
-    chapter: draft.chapter,
-    topic: values.topic,
-    stem: values.stem,
-    type: values.type,
-    options: values.options,
-    myAnswer: values.myAnswer,
-    correctAnswer: values.correctAnswer,
-  });
-
-  if (subjectStore.list.some((s) => s.id === draft.subject)) {
-    bookSubject.value = draft.subject;
+  try {
+    await addMistake({
+      subjectId: draft.subjectId,
+      chapterId: draft.chapterId,
+      topic: values.topic,
+      stem: values.stem,
+      type: values.type,
+      options: values.options,
+      myAnswer: values.myAnswer,
+      correctAnswer: values.correctAnswer,
+    });
+  } catch (error) {
+    setMood("confused", 2200);
+    say(errorText(error), 5200);
+    return;
   }
+
+  bookSubjectId.value = draft.subjectId;
   bookFilter.value = nextFilter();
 
   discardReview();
   setMood("happy", 2400);
-  say(`「${values.topic}」已经加入错题本啦～`, 3400);
+  say(`「${values.topic || draft.chapterName}」已经加入错题本啦～`, 3400);
   activePanel.value = "book";
 }
 
@@ -515,7 +580,7 @@ function onWindowDrop(e: DragEvent) {
   say("拖到我身上才行哦～");
 }
 
-onMounted(() => {
+onMounted(async () => {
   hintTimer = window.setTimeout(() => {
     hintVisible.value = false;
   }, 12_000);
@@ -533,6 +598,20 @@ onMounted(() => {
 
   window.addEventListener("dragover", preventDefault);
   window.addEventListener("drop", onWindowDrop);
+
+  try {
+    const subjects = await loadSubjects();
+    const first = subjects[0];
+    if (!first) return;
+    // 设置桌宠科目后，watch(subjectId) 会自动拉取该科目的错题和统计
+    subjectId.value = first.id;
+    bookSubjectId.value = first.id;
+    archiveSubjectId.value = first.id;
+    pickerDefaultSubject.value = first.id;
+  } catch (error) {
+    setMood("confused", 2400);
+    say(errorText(error), 6200);
+  }
 });
 
 onBeforeUnmount(() => {
@@ -552,7 +631,7 @@ onBeforeUnmount(() => {
   <PetWidget
     :mood="mood"
     :bubble="bubble"
-    :subject="subject"
+    :subject="subjectId"
     :active-panel="activePanel"
     :processing="processing"
     @tap="onTap"
@@ -574,27 +653,27 @@ onBeforeUnmount(() => {
   <MistakeBookPanel
     :open="activePanel === 'book'"
     :anchor="petRect"
-    :subject="bookSubject"
+    :subject="bookSubjectId"
     :mistakes="bookMistakes"
     :filter-request="bookFilter"
-    @subject="bookSubject = $event"
+    @subject="changeBookSubject"
     @close="closePanel"
   />
 
   <ArchivePanel
     :open="activePanel === 'archive'"
     :anchor="petRect"
-    :subject="archiveSubject"
-    :mistakes="allMistakes"
+    :subject="archiveSubjectId"
+    :mistakes="archiveMistakes"
     :filter-request="archiveFilter"
-    @subject="archiveSubject = $event"
+    @subject="changeArchiveSubject"
     @close="closePanel"
   />
 
   <AnalysisPanel
     :open="activePanel === 'analysis'"
     :anchor="petRect"
-    :subject="subject"
+    :subject="subjectId"
     :mistakes="mistakes"
     :stats="stats"
     @close="closePanel"
@@ -616,8 +695,8 @@ onBeforeUnmount(() => {
 
   <RecognitionReview
     :open="review !== null"
-    :subject="review?.subject ?? ''"
-    :chapter="review?.chapter ?? ''"
+    :subject="review?.subjectName ?? ''"
+    :chapter="review?.chapterName ?? ''"
     :preview="review?.preview ?? null"
     :mode="review?.mode ?? 'recognize'"
     :sample="review?.sample ?? null"

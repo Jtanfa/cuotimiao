@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import type { RecognitionResult } from "../data/recognition";
+import type { RecognitionResult } from "../data/types";
 import { optionKeys, optionLetter, toggleOptionKey, type QuestionType } from "../data/question";
 
 const props = withDefaults(
@@ -31,6 +31,9 @@ const form = reactive<RecognitionResult>({
 });
 
 const card = ref<HTMLElement>();
+
+const warnings = computed(() => props.sample?.warnings ?? []);
+const detectedAnswer = computed(() => props.sample?.detectedAnswer ?? "");
 
 const isChoice = computed(() => form.type === "choice");
 const manual = computed(() => props.mode === "manual");
@@ -196,7 +199,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                     ? "手动录入不会经过识别，填好内容点「确定」就会加入错题本。"
                     : isChoice
                       ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案；多选题可以点多个字母。"
-                      : "当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。"
+                      : "识别结果可以直接修改；点「确定」后才会写入错题本。"
                 }}
               </p>
 
@@ -219,6 +222,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 </button>
               </div>
             </div>
+          </div>
+
+          <div
+            v-if="!manual && (warnings.length || detectedAnswer)"
+            class="warnings"
+          >
+            <p v-if="detectedAnswer" class="detected">
+              检测到一处答案「{{ detectedAnswer }}」，但无法判断是我的作答还是正确答案，请手动填写。
+            </p>
+            <p v-for="(warning, index) in warnings" :key="index">
+              {{ warning }}
+            </p>
           </div>
 
           <label class="field">
@@ -526,6 +541,29 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   font-size: 10.5px;
   line-height: 1.6;
   color: #8b93a7;
+}
+
+.warnings {
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  background: rgba(245, 158, 11, 0.08);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #9a6a12;
+}
+
+.warnings p {
+  margin: 0;
+}
+
+.warnings p + p {
+  margin-top: 3px;
+}
+
+.warnings .detected {
+  font-weight: 600;
 }
 
 .type-switch {

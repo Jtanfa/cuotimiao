@@ -50,14 +50,16 @@ uv pip install -e ".[dev]"
 alembic upgrade head
 python -m app.seed
 
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 ```
 
 文档：
 
-- Swagger: `http://127.0.0.1:8000/docs`
-- ReDoc: `http://127.0.0.1:8000/redoc`
-- 健康检查: `http://127.0.0.1:8000/health`
+- Swagger: `http://127.0.0.1:8100/docs`
+- ReDoc: `http://127.0.0.1:8100/redoc`
+- 健康检查: `http://127.0.0.1:8100/health`
+
+前端默认连接 `http://127.0.0.1:8100/api/v1`，可以在启动前端时用 `VITE_API_BASE_URL` 覆盖。
 
 ## 统一返回
 

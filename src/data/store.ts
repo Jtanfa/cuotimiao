@@ -1,16 +1,14 @@
 import { reactive } from "vue";
-import {
-  MISTAKES,
-  STATS,
-  SUBJECTS,
-  type Mistake,
-  type Subject,
-  type SubjectInfo,
-  type SubjectStat,
-  type SummaryItem,
-} from "./mock";
-import { nowLocalIso } from "./time";
-import { detectQuestion, type QuestionType } from "./question";
+import { api, type NewMistakePayload } from "../api";
+import { ApiError } from "../api/client";
+import type {
+  ChapterInfo,
+  Mistake,
+  SubjectInfo,
+  SubjectStat,
+  SummaryItem,
+  SubjectId,
+} from "./types";
 
 export type Progress = 1 | 2 | 3;
 
@@ -20,29 +18,25 @@ export const PROGRESS_LABELS: Record<Progress, string> = {
   3: "已掌握",
 };
 
-/** 把种子数据里的内联选项拆出来，也兼容后端返回的旧数据 */
-function withQuestionMeta(item: Mistake): Mistake {
-  if (item.type) return item;
-  const detected = detectQuestion(item.stem);
-  return {
-    ...item,
-    type: detected.type,
-    options: detected.options,
-    stem: detected.stem,
-  };
-}
-
-/** 会话内共享的科目 / 错题 / 统计数据；接后端后由接口数据替换 */
+/** 会话内共享的科目 / 错题 / 统计数据，全部来自后端接口 */
 export const subjectStore = reactive({
-  list: SUBJECTS.map((s) => ({ ...s })) as SubjectInfo[],
-  mistakes: Object.fromEntries(
-    Object.entries(MISTAKES).map(([subject, list]) => [
-      subject,
-      list.map(withQuestionMeta),
-    ]),
-  ) as Record<string, Mistake[]>,
-  stats: { ...STATS } as Record<string, SubjectStat>,
+  list: [] as SubjectInfo[],
+  /** 每个科目的全部错题（未掌握 + 已掌握），按 subjectId 缓存 */
+  mistakes: {} as Record<number, Mistake[]>,
+  /** 每个科目的整体统计（不区分章节） */
+  stats: {} as Record<number, SubjectStat>,
+  subjectsLoaded: false,
+  pending: 0,
+  error: "",
 });
+
+const mistakeLoads = new Map<number, Promise<Mistake[]>>();
+
+function errorText(error: unknown) {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "请求失败，请稍后再试";
+}
 
 /**
  * 进度规则：
@@ -61,6 +55,10 @@ export function createEmptyStats(name = ""): SubjectStat {
   return {
     todayNew: 0,
     total: 0,
+    active: 0,
+    mastered: 0,
+    pending: 0,
+    progressing: 0,
     weekReviewed: 0,
     weekly: [0, 0, 0, 0, 0, 0, 0],
     note: name
@@ -69,111 +67,214 @@ export function createEmptyStats(name = ""): SubjectStat {
   };
 }
 
+export function subjectOf(id: SubjectId): SubjectInfo | undefined {
+  return subjectStore.list.find((item) => item.id === id);
+}
+
+export function subjectNameOf(id: SubjectId): string {
+  return subjectOf(id)?.name ?? "";
+}
+
+export function chaptersOf(subjectId: SubjectId): ChapterInfo[] {
+  return subjectOf(subjectId)?.chapters ?? [];
+}
+
+export function chapterOf(
+  subjectId: SubjectId,
+  chapterId: number,
+): ChapterInfo | undefined {
+  return chaptersOf(subjectId).find((item) => item.id === chapterId);
+}
+
+export function mistakesOf(subjectId: SubjectId): Mistake[] {
+  return subjectStore.mistakes[subjectId] ?? [];
+}
+
+function replaceMistake(updated: Mistake) {
+  for (const list of Object.values(subjectStore.mistakes)) {
+    const index = list.findIndex((item) => item.id === updated.id);
+    if (index >= 0) list.splice(index, 1, updated);
+  }
+}
+
+/** 加载科目和章节（页面启动时调用一次） */
+export async function loadSubjects(force = false): Promise<SubjectInfo[]> {
+  if (subjectStore.subjectsLoaded && !force) return subjectStore.list;
+  try {
+    const subjects = await api.listSubjects();
+    subjectStore.list.splice(0, subjectStore.list.length, ...subjects);
+    subjectStore.subjectsLoaded = true;
+    subjectStore.error = "";
+    return subjects;
+  } catch (error) {
+    subjectStore.error = errorText(error);
+    throw error;
+  }
+}
+
+/** 拉取某个科目的全部错题，force=false 时优先复用缓存 */
+export async function loadMistakes(
+  subjectId: SubjectId,
+  force = false,
+): Promise<Mistake[]> {
+  const cached = subjectStore.mistakes[subjectId];
+  if (cached && !force) return cached;
+
+  const pending = mistakeLoads.get(subjectId);
+  if (pending) return pending;
+
+  const task = api
+    .listMistakes({ subjectId, status: "all" })
+    .then((page) => {
+      subjectStore.mistakes[subjectId] = page.items;
+      subjectStore.error = "";
+      return page.items;
+    })
+    .catch((error) => {
+      subjectStore.error = errorText(error);
+      return subjectStore.mistakes[subjectId] ?? [];
+    })
+    .finally(() => mistakeLoads.delete(subjectId));
+
+  mistakeLoads.set(subjectId, task);
+  return task;
+}
+
+/** 拉取统计；不传 chapterId 时写回整体统计缓存 */
+export async function fetchStats(
+  subjectId: SubjectId,
+  chapterId?: number,
+): Promise<SubjectStat> {
+  try {
+    const stats = await api.getStats(subjectId, chapterId);
+    if (!chapterId) subjectStore.stats[subjectId] = stats;
+    return stats;
+  } catch (error) {
+    subjectStore.error = errorText(error);
+    return subjectStore.stats[subjectId] ?? createEmptyStats(subjectNameOf(subjectId));
+  }
+}
+
+/** 错题或摘要变化后，同步刷新列表和统计 */
+async function refreshAfterChange(subjectId: SubjectId) {
+  await Promise.allSettled([
+    loadMistakes(subjectId, true),
+    fetchStats(subjectId),
+  ]);
+}
+
 /** 新增科目；同名或空名会被拒绝 */
-export function addSubject(name: string, icon: string) {
-  const id = name.trim();
-  if (!id) return { ok: false as const, error: "请输入科目名称" };
-  if (id.length > 10) return { ok: false as const, error: "科目名称最多 10 个字" };
-  if (subjectStore.list.some((s) => s.id === id)) {
-    return { ok: false as const, error: "这个科目已经存在" };
+export async function addSubject(
+  name: string,
+  icon: string,
+): Promise<
+  | { ok: true; subject: SubjectInfo }
+  | { ok: false; error: string }
+> {
+  const value = name.trim();
+  if (!value) return { ok: false, error: "请输入科目名称" };
+  if (value.length > 10) return { ok: false, error: "科目名称最多 10 个字" };
+  if (subjectStore.list.some((item) => item.name === value)) {
+    return { ok: false, error: "这个科目已经存在" };
   }
 
-  subjectStore.list.push({ id, icon, chapters: [] });
-  subjectStore.mistakes[id] = [];
-  subjectStore.stats[id] = createEmptyStats(id);
-  return { ok: true as const };
+  try {
+    const subject = await api.createSubject(value, icon);
+    subjectStore.list.push(subject);
+    subjectStore.mistakes[subject.id] = [];
+    subjectStore.stats[subject.id] = createEmptyStats(subject.name);
+    return { ok: true, subject };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
 }
 
 /** 给某个科目新增章节；同名/空名会被拒绝 */
-export function addChapter(subjectId: string, name: string) {
-  const id = name.trim();
-  const subject = subjectStore.list.find((s) => s.id === subjectId);
-  if (!subject) return { ok: false as const, error: "科目不存在" };
-  if (!id) return { ok: false as const, error: "请输入章节名称" };
-  if (id.length > 12) {
-    return { ok: false as const, error: "章节名称最多 12 个字" };
-  }
-  if (subject.chapters.includes(id)) {
-    return { ok: false as const, error: "这个章节已经存在" };
+export async function addChapter(
+  subjectId: SubjectId,
+  name: string,
+): Promise<
+  | { ok: true; chapter: ChapterInfo }
+  | { ok: false; error: string }
+> {
+  const subject = subjectOf(subjectId);
+  if (!subject) return { ok: false, error: "科目不存在" };
+
+  const value = name.trim();
+  if (!value) return { ok: false, error: "请输入章节名称" };
+  if (value.length > 12) return { ok: false, error: "章节名称最多 12 个字" };
+  if (subject.chapters.some((item) => item.name === value)) {
+    return { ok: false, error: "这个章节已经存在" };
   }
 
-  subject.chapters.push(id);
-  return { ok: true as const };
-}
-
-export function chaptersOf(subjectId: string): string[] {
-  return subjectStore.list.find((s) => s.id === subjectId)?.chapters ?? [];
-}
-
-function findMistake(id: string) {
-  for (const list of Object.values(subjectStore.mistakes)) {
-    const item = list.find((m) => m.id === id);
-    if (item) return item;
+  try {
+    const chapter = await api.createChapter(subjectId, value);
+    subject.chapters.push(chapter);
+    return { ok: true, chapter };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
   }
-  return undefined;
 }
 
 /** 用户手动更新摘要（每条摘要各自的录入时间在编辑器里维护） */
-export function updateMistakeSummary(id: string, summary: SummaryItem[]) {
-  const item = findMistake(id);
-  if (!item) return;
-  item.summary = summary;
-  item.summaryUpdatedAt = nowLocalIso();
+export async function updateMistakeSummary(
+  id: number,
+  summary: SummaryItem[],
+): Promise<boolean> {
+  try {
+    const updated = await api.replaceSummaries(id, summary);
+    replaceMistake(updated);
+    void refreshAfterChange(updated.subjectId);
+    return true;
+  } catch (error) {
+    subjectStore.error = errorText(error);
+    return false;
+  }
 }
 
-/** 用户点击「我明白啦」 */
-export function markUnderstood(id: string) {
-  const item = findMistake(id);
-  if (!item) return;
-  item.understood = true;
-  if (!item.understoodAt) item.understoodAt = nowLocalIso();
+/** 用户点击「我明白啦」：立刻归档并刷新列表、章节数和统计 */
+export async function markUnderstood(id: number): Promise<boolean> {
+  try {
+    const updated = await api.markUnderstood(id);
+    replaceMistake(updated);
+    void refreshAfterChange(updated.subjectId);
+    return true;
+  } catch (error) {
+    subjectStore.error = errorText(error);
+    return false;
+  }
 }
-
-export interface NewMistakeInput {
-  subject: Subject;
-  chapter: string;
-  topic: string;
-  stem: string;
-  type: QuestionType;
-  options: string[];
-  myAnswer: string;
-  correctAnswer: string;
-}
-
-let mistakeSeq = 0;
 
 /** 确认识别结果后，把题目真正写入错题本 */
-export function addMistake(input: NewMistakeInput): Mistake {
-  const createdAt = nowLocalIso();
-  const item: Mistake = {
-    id: `m-${Date.now().toString(36)}-${(++mistakeSeq).toString(36)}`,
-    subject: input.subject,
-    chapter: input.chapter,
-    topic: input.topic.trim() || input.chapter,
-    stem: input.stem.trim(),
-    type: input.type,
-    options:
-      input.type === "choice"
-        ? input.options.map((option) => option.trim()).filter(Boolean)
-        : [],
-    myAnswer: input.myAnswer.trim(),
-    correctAnswer: input.correctAnswer.trim(),
-    summary: [],
-    understood: false,
-    createdAt,
-  };
-
-  const list = subjectStore.mistakes[input.subject];
-  if (list) list.unshift(item);
-  else subjectStore.mistakes[input.subject] = [item];
-
-  const stats = subjectStore.stats[input.subject];
-  if (stats) {
-    stats.total += 1;
-    stats.todayNew += 1;
-  }
-
-  return item;
+export async function addMistake(
+  input: NewMistakePayload,
+): Promise<Mistake> {
+  const created = await api.createMistake({
+    ...input,
+    topic: input.topic.trim(),
+  });
+  const list = subjectStore.mistakes[created.subjectId];
+  if (list) list.unshift(created);
+  else subjectStore.mistakes[created.subjectId] = [created];
+  void refreshAfterChange(created.subjectId);
+  return created;
 }
 
-export type { Subject };
+/** 随机复习停留后上报一条复习记录 */
+export async function addReview(
+  id: number,
+  source: "analysis" | "book" | "archive" = "analysis",
+): Promise<void> {
+  const mistake =
+    Object.values(subjectStore.mistakes)
+      .flat()
+      .find((item) => item.id === id) ?? null;
+  try {
+    await api.addReview(id, { source });
+    if (mistake) void fetchStats(mistake.subjectId);
+  } catch {
+    // 复习日志失败不影响复习体验
+  }
+}
+
+export type { SubjectId };

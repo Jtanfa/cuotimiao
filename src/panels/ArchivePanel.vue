@@ -7,8 +7,8 @@ import MistakeDetail from "./MistakeDetail.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
 import SubjectPicker from "./SubjectPicker.vue";
 import TimeFilter from "./TimeFilter.vue";
-import { updateMistakeSummary } from "../data/store";
-import type { Mistake, Subject } from "../data/mock";
+import { chapterOf, subjectNameOf, updateMistakeSummary } from "../data/store";
+import type { Mistake, SubjectId } from "../data/types";
 import { formatMistakeDate } from "../data/time";
 import {
   formatRangeBounds,
@@ -20,22 +20,28 @@ const props = defineProps<{
   open: boolean;
   anchor: { x: number; y: number; w: number; h: number };
   /** 归档页自己的学科筛选，和桌宠菜单互不影响 */
-  subject: Subject;
+  subject: SubjectId;
   mistakes: Mistake[];
   /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
   filterRequest: PanelFilterRequest;
 }>();
 
-const emit = defineEmits<{ close: []; subject: [subject: Subject] }>();
+const emit = defineEmits<{ close: []; subject: [subject: SubjectId] }>();
 
-const chapterFilter = ref("全部");
+const chapterFilter = ref(0);
 const rangeStart = ref("");
 const rangeEnd = ref("");
-const selected = ref<Mistake | null>(null);
+/** 详情页只保存 ID，内容从最新列表派生，保存摘要后仍能实时刷新 */
+const selectedId = ref<number | null>(null);
+const selected = computed<Mistake | null>(
+  () => props.mistakes.find((item) => item.id === selectedId.value) ?? null,
+);
+
+const subjectName = computed(() => subjectNameOf(props.subject));
 
 const archived = computed(() =>
   props.mistakes
-    .filter((m) => m.understood && m.subject === props.subject)
+    .filter((m) => m.understood && m.subjectId === props.subject)
     .slice()
     .sort((a, b) =>
       (b.understoodAt ?? b.createdAt).localeCompare(
@@ -57,27 +63,32 @@ const timeFiltered = computed(() =>
 
 /** 章节 tab 跟随当前学科，只列出真正有归档题目的章节 */
 const chapterOptions = computed(() => {
-  const counts = new Map<string, number>();
+  const counts = new Map<number, { name: string; count: number }>();
   for (const m of timeFiltered.value) {
-    counts.set(m.chapter, (counts.get(m.chapter) ?? 0) + 1);
+    const current = counts.get(m.chapterId);
+    if (current) current.count += 1;
+    else counts.set(m.chapterId, { name: m.chapter, count: 1 });
   }
-  const options = [...counts.entries()].map(([name, count]) => ({
-    name,
-    count,
+  return [...counts.entries()].map(([id, value]) => ({
+    id,
+    name: value.name,
+    count: value.count,
   }));
-  if (
-    chapterFilter.value !== "全部" &&
-    !options.some((option) => option.name === chapterFilter.value)
-  ) {
-    options.unshift({ name: chapterFilter.value, count: 0 });
-  }
-  return options;
+});
+
+const chapterName = computed(() => {
+  if (chapterFilter.value === 0) return "";
+  return (
+    chapterOptions.value.find((c) => c.id === chapterFilter.value)?.name ??
+    chapterOf(props.subject, chapterFilter.value)?.name ??
+    ""
+  );
 });
 
 const visible = computed(() =>
-  chapterFilter.value === "全部"
+  chapterFilter.value === 0
     ? timeFiltered.value
-    : timeFiltered.value.filter((m) => m.chapter === chapterFilter.value),
+    : timeFiltered.value.filter((m) => m.chapterId === chapterFilter.value),
 );
 
 const rangeText = computed(() =>
@@ -88,24 +99,24 @@ const subtitle = computed(() => {
   if (selected.value) {
     return `${selected.value.subject} / ${selected.value.chapter} · ${selected.value.topic}`;
   }
-  if (chapterFilter.value === "全部") {
-    const base = `${props.subject} · 共 ${timeFiltered.value.length} 道 · 点过「我明白啦」的题目都在这里`;
+  if (chapterFilter.value === 0) {
+    const base = `${subjectName.value} · 共 ${timeFiltered.value.length} 道 · 点过「我明白啦」的题目都在这里`;
     return rangeText.value ? `${base} · ${rangeText.value}` : base;
   }
-  const base = `${props.subject} · ${chapterFilter.value} · ${visible.value.length} 道已掌握`;
+  const base = `${subjectName.value} · ${chapterName.value} · ${visible.value.length} 道已掌握`;
   return rangeText.value ? `${base} · ${rangeText.value}` : base;
 });
 
 const emptyTitle = computed(() => {
   if (archived.value.length === 0) {
-    return `「${props.subject}」还没有归档的错题`;
+    return `「${subjectName.value}」还没有归档的错题`;
   }
   if (rangeText.value) {
-    return chapterFilter.value === "全部"
+    return chapterFilter.value === 0
       ? "这段时间还没有归档的错题"
-      : `「${chapterFilter.value}」在这段时间还没有归档`;
+      : `「${chapterName.value}」在这段时间还没有归档`;
   }
-  return `「${chapterFilter.value}」还没有归档`;
+  return `「${chapterName.value}」还没有归档`;
 });
 
 const emptySub = computed(() =>
@@ -117,14 +128,14 @@ const emptySub = computed(() =>
 /** 详情页的关闭按钮只退回列表，不收起整个面板 */
 function onPanelClose() {
   if (selected.value) {
-    selected.value = null;
+    selectedId.value = null;
     return;
   }
   emit("close");
 }
 
 function openDetail(m: Mistake) {
-  selected.value = m;
+  selectedId.value = m.id;
   void nextTick(() => {
     document
       .querySelector(".float-panel .body")
@@ -141,10 +152,10 @@ function onCardKeydown(e: KeyboardEvent, m: Mistake) {
   }
 }
 
-function chooseSubject(id: Subject) {
+function chooseSubject(id: SubjectId) {
   if (id === props.subject) return;
-  chapterFilter.value = "全部";
-  selected.value = null;
+  chapterFilter.value = 0;
+  selectedId.value = null;
   emit("subject", id);
 }
 
@@ -152,10 +163,10 @@ watch(
   () => props.filterRequest.nonce,
   () => {
     const request = props.filterRequest;
-    chapterFilter.value = request.chapter || "全部";
+    chapterFilter.value = request.chapterId ?? 0;
     rangeStart.value = request.range?.start ?? "";
     rangeEnd.value = request.range?.end ?? "";
-    selected.value = null;
+    selectedId.value = null;
   },
   { immediate: true },
 );
@@ -163,7 +174,7 @@ watch(
 watch(
   () => props.open,
   (open) => {
-    if (!open) selected.value = null;
+    if (!open) selectedId.value = null;
   },
 );
 </script>
@@ -205,18 +216,18 @@ watch(
         <button
           type="button"
           class="chapter-chip"
-          :class="{ on: chapterFilter === '全部' }"
-          @click="chapterFilter = '全部'"
+          :class="{ on: chapterFilter === 0 }"
+          @click="chapterFilter = 0"
         >
           全部 <em>{{ timeFiltered.length }}</em>
         </button>
         <button
           v-for="c in chapterOptions"
-          :key="c.name"
+          :key="c.id"
           type="button"
           class="chapter-chip"
-          :class="{ on: chapterFilter === c.name }"
-          @click="chapterFilter = c.name"
+          :class="{ on: chapterFilter === c.id }"
+          @click="chapterFilter = c.id"
         >
           {{ c.name }} <em>{{ c.count }}</em>
         </button>

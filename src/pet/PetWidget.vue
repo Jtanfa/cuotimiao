@@ -5,12 +5,12 @@ import PetBubble from "./PetBubble.vue";
 import PetMenu from "./PetMenu.vue";
 import type { PetMood } from "./lines";
 import type { PanelName } from "../ui/types";
-import type { Subject } from "../data/mock";
+import type { SubjectId } from "../data/types";
 
 const props = defineProps<{
   mood: PetMood;
   bubble: string;
-  subject: Subject;
+  subject: SubjectId;
   activePanel: PanelName;
   processing: boolean;
 }>();
@@ -21,7 +21,7 @@ const emit = defineEmits<{
   fileDrop: [file: File];
   rect: [rect: { x: number; y: number; w: number; h: number }];
   openPanel: [panel: Exclude<PanelName, null>];
-  subject: [subject: Subject];
+  subject: [subject: SubjectId];
   record: [];
 }>();
 

@@ -1,5 +1,8 @@
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** 近 7 天柱状图的星期标签（周一到周日） */
+export const WEEK_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
+
 /** 当前本地时间，格式与 mock 数据一致：2026-11-27T09:20:00 */
 export function nowLocalIso() {
   const d = new Date();

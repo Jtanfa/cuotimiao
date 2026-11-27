@@ -16,9 +16,9 @@ export interface DateRange {
   end: string;
 }
 
-/** 从数据分析 / 菜单打开列表时下发的筛选请求 */
+/** 从数据分析 / 菜单打开列表时下发的筛选请求；chapterId 为 0 表示全部章节 */
 export interface PanelFilterRequest {
-  chapter: string;
+  chapterId: number;
   range: DateRange | null;
   /** 每次请求递增，保证重复打开同一条件也会重新应用 */
   nonce: number;

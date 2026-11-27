@@ -12,9 +12,10 @@ import {
   chaptersOf,
   markUnderstood,
   progressOf,
+  subjectNameOf,
   updateMistakeSummary,
 } from "../data/store";
-import type { Mistake, Subject } from "../data/mock";
+import type { ChapterInfo, Mistake, SubjectId } from "../data/types";
 import { formatMistakeDate } from "../data/time";
 import {
   formatRangeBounds,
@@ -25,23 +26,29 @@ import {
 const props = defineProps<{
   open: boolean;
   anchor: { x: number; y: number; w: number; h: number };
-  subject: Subject;
+  subject: SubjectId;
   mistakes: Mistake[];
   /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
   filterRequest: PanelFilterRequest;
 }>();
 
-const emit = defineEmits<{ close: []; subject: [subject: Subject] }>();
+const emit = defineEmits<{ close: []; subject: [subject: SubjectId] }>();
 
-const chapterFilter = ref("全部");
+const chapterFilter = ref(0);
 const rangeStart = ref("");
 const rangeEnd = ref("");
-const selected = ref<Mistake | null>(null);
+/** 详情页只保存 ID，内容从最新列表派生，保存摘要 / 归档后仍能实时刷新 */
+const selectedId = ref<number | null>(null);
 const addingChapter = ref(false);
 const newChapter = ref("");
 const chapterError = ref("");
 
-const chapters = computed(() => chaptersOf(props.subject));
+const selected = computed<Mistake | null>(
+  () => props.mistakes.find((item) => item.id === selectedId.value) ?? null,
+);
+
+const subjectName = computed(() => subjectNameOf(props.subject));
+const chapters = computed<ChapterInfo[]>(() => chaptersOf(props.subject));
 
 /** 已掌握的题只归归档，错题本只留还在巩固的题 */
 const activeMistakes = computed(() =>
@@ -56,16 +63,21 @@ const timeFiltered = computed(() =>
 );
 
 const chapterOptions = computed(() =>
-  chapters.value.map((name) => ({
-    name,
-    count: timeFiltered.value.filter((m) => m.chapter === name).length,
+  chapters.value.map((chapter) => ({
+    id: chapter.id,
+    name: chapter.name,
+    count: timeFiltered.value.filter((m) => m.chapterId === chapter.id).length,
   })),
 );
 
+const chapterName = computed(
+  () => chapters.value.find((c) => c.id === chapterFilter.value)?.name ?? "",
+);
+
 const visibleMistakes = computed(() =>
-  chapterFilter.value === "全部"
+  chapterFilter.value === 0
     ? timeFiltered.value
-    : timeFiltered.value.filter((m) => m.chapter === chapterFilter.value),
+    : timeFiltered.value.filter((m) => m.chapterId === chapterFilter.value),
 );
 
 const rangeText = computed(() =>
@@ -77,17 +89,17 @@ const subtitle = computed(() => {
     return `${selected.value.chapter} · ${selected.value.topic}`;
   }
   const scope =
-    chapterFilter.value === "全部"
+    chapterFilter.value === 0
       ? `共 ${timeFiltered.value.length} 道`
-      : `${chapterFilter.value} · ${visibleMistakes.value.length} 道`;
+      : `${chapterName.value} · ${visibleMistakes.value.length} 道`;
   return rangeText.value ? `${scope} · ${rangeText.value}` : `${scope} · 按章节整理`;
 });
 
 /** 当前章节里的题是不是已经全部掌握（章节本身没有题时不算） */
 const chapterMastered = computed(() => {
-  if (chapterFilter.value === "全部") return false;
+  if (chapterFilter.value === 0) return false;
   const list = props.mistakes.filter(
-    (m) => m.chapter === chapterFilter.value,
+    (m) => m.chapterId === chapterFilter.value,
   );
   return list.length > 0 && list.every((m) => m.understood);
 });
@@ -95,15 +107,15 @@ const chapterMastered = computed(() => {
 const emptyTitle = computed(() => {
   if (props.mistakes.length === 0) return "这个科目还没有错题";
   if (chapterMastered.value) {
-    return `「${chapterFilter.value}」的错题都掌握啦`;
+    return `「${chapterName.value}」的错题都掌握啦`;
   }
   if (activeMistakes.value.length === 0) return "这个科目的错题都掌握啦";
   if (rangeText.value) {
-    return chapterFilter.value === "全部"
+    return chapterFilter.value === 0
       ? "这段时间还没有错题"
-      : `「${chapterFilter.value}」在这段时间还没有错题`;
+      : `「${chapterName.value}」在这段时间还没有错题`;
   }
-  return `「${chapterFilter.value}」还没有错题`;
+  return `「${chapterName.value}」还没有错题`;
 });
 
 const emptySub = computed(() => {
@@ -120,7 +132,7 @@ const emptySub = computed(() => {
 });
 
 function openDetail(m: Mistake) {
-  selected.value = m;
+  selectedId.value = m.id;
   void nextTick(() => {
     document
       .querySelector(".float-panel .body")
@@ -137,28 +149,29 @@ function onCardKeydown(e: KeyboardEvent, m: Mistake) {
   }
 }
 
-function selectChapter(name: string) {
-  chapterFilter.value = name;
+function selectChapter(id: number) {
+  chapterFilter.value = id;
 }
 
 /** 点「我明白啦」后题目会离开错题本，稍等片刻自动回到重新加载后的列表 */
 let closeDetailTimer: number | undefined;
 
-function onDetailUnderstood(id: string) {
-  markUnderstood(id);
+async function onDetailUnderstood(id: number) {
+  const ok = await markUnderstood(id);
+  if (!ok) return;
   window.clearTimeout(closeDetailTimer);
   closeDetailTimer = window.setTimeout(() => {
-    if (selected.value?.id === id) selected.value = null;
+    if (selectedId.value === id) selectedId.value = null;
   }, 450);
 }
 
 onBeforeUnmount(() => window.clearTimeout(closeDetailTimer));
 
-function chooseSubject(id: Subject) {
+function chooseSubject(id: SubjectId) {
   if (id === props.subject) return;
   // 页面内切换科目只重置章节，时间和桌宠脚下的学科都不受影响
-  chapterFilter.value = "全部";
-  selected.value = null;
+  chapterFilter.value = 0;
+  selectedId.value = null;
   addingChapter.value = false;
   chapterError.value = "";
   emit("subject", id);
@@ -167,7 +180,7 @@ function chooseSubject(id: Subject) {
 /** 详情页的关闭按钮只退回列表，不收起整个面板 */
 function onPanelClose() {
   if (selected.value) {
-    selected.value = null;
+    selectedId.value = null;
     return;
   }
   emit("close");
@@ -184,14 +197,13 @@ function cancelAddChapter() {
   chapterError.value = "";
 }
 
-function submitChapter() {
-  const result = addChapter(props.subject, newChapter.value);
+async function submitChapter() {
+  const result = await addChapter(props.subject, newChapter.value);
   if (!result.ok) {
     chapterError.value = result.error;
     return;
   }
-  const name = newChapter.value.trim();
-  chapterFilter.value = name;
+  chapterFilter.value = result.chapter.id;
   addingChapter.value = false;
   newChapter.value = "";
 }
@@ -200,10 +212,10 @@ watch(
   () => props.filterRequest.nonce,
   () => {
     const request = props.filterRequest;
-    chapterFilter.value = request.chapter || "全部";
+    chapterFilter.value = request.chapterId ?? 0;
     rangeStart.value = request.range?.start ?? "";
     rangeEnd.value = request.range?.end ?? "";
-    selected.value = null;
+    selectedId.value = null;
     addingChapter.value = false;
     chapterError.value = "";
   },
@@ -213,7 +225,7 @@ watch(
 watch(
   () => props.open,
   (open) => {
-    if (!open) selected.value = null;
+    if (!open) selectedId.value = null;
   },
 );
 </script>
@@ -222,7 +234,7 @@ watch(
   <FloatingPanel
     :open="props.open"
     :anchor="props.anchor"
-    :title="`${subject}错题本`"
+    :title="`${subjectName}错题本`"
     :subtitle="subtitle"
     icon="📒"
     tone="blue"
@@ -255,18 +267,18 @@ watch(
         <button
           type="button"
           class="chapter-chip"
-          :class="{ on: chapterFilter === '全部' }"
-          @click="selectChapter('全部')"
+          :class="{ on: chapterFilter === 0 }"
+          @click="selectChapter(0)"
         >
           全部 <em>{{ timeFiltered.length }}</em>
         </button>
         <button
           v-for="c in chapterOptions"
-          :key="c.name"
+          :key="c.id"
           type="button"
           class="chapter-chip"
-          :class="{ on: chapterFilter === c.name }"
-          @click="selectChapter(c.name)"
+          :class="{ on: chapterFilter === c.id }"
+          @click="selectChapter(c.id)"
         >
           {{ c.name }} <em>{{ c.count }}</em>
         </button>

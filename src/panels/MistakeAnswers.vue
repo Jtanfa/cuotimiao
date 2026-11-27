@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Mistake } from "../data/mock";
+import type { Mistake } from "../data/types";
 import { optionKeys, optionLetter } from "../data/question";
 
 const props = withDefaults(

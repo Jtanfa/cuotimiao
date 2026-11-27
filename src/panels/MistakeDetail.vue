@@ -2,7 +2,7 @@
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
-import type { Mistake, SummaryItem } from "../data/mock";
+import type { Mistake, SummaryItem } from "../data/types";
 import { formatMistakeDate, formatMistakeDateTime } from "../data/time";
 
 const props = withDefaults(

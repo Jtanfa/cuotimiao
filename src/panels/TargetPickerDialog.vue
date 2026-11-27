@@ -8,11 +8,12 @@ import {
   watch,
   type Ref,
 } from "vue";
-import type { Subject } from "../data/mock";
+import type { ChapterInfo, SubjectId, TargetSelection } from "../data/types";
 import {
   addChapter,
   addSubject,
   chaptersOf,
+  subjectOf,
   subjectStore,
 } from "../data/store";
 
@@ -21,7 +22,7 @@ const props = withDefaults(
     open: boolean;
     preview?: string | null;
     label?: string;
-    defaultSubject: Subject;
+    defaultSubject: SubjectId;
     capturing?: boolean;
     captureError?: string;
   }>(),
@@ -31,12 +32,12 @@ const props = withDefaults(
 const emit = defineEmits<{
   cancel: [];
   capture: [];
-  confirm: [target: { subject: string; chapter: string }];
-  manual: [target: { subject: string; chapter: string }];
+  confirm: [target: TargetSelection];
+  manual: [target: TargetSelection];
 }>();
 
-const selectedSubject = ref("");
-const selectedChapter = ref("");
+const selectedSubject = ref(0);
+const selectedChapter = ref(0);
 const card = ref<HTMLElement>();
 
 const pos = reactive({ x: 0, y: 0 });
@@ -56,7 +57,16 @@ const newChapter = ref("");
 const chapterError = ref("");
 const chapterInput = ref<HTMLInputElement>();
 
-const chapters = computed(() => chaptersOf(selectedSubject.value));
+const chapters = computed<ChapterInfo[]>(() =>
+  chaptersOf(selectedSubject.value),
+);
+const selectedSubjectName = computed(
+  () => subjectOf(selectedSubject.value)?.name ?? "",
+);
+const selectedChapterName = computed(
+  () =>
+    chapters.value.find((item) => item.id === selectedChapter.value)?.name ?? "",
+);
 const hasTarget = computed(
   () => !!selectedSubject.value && !!selectedChapter.value,
 );
@@ -120,8 +130,8 @@ function reset() {
   const fallback =
     subjectStore.list.find((s) => s.id === props.defaultSubject) ??
     subjectStore.list[0];
-  selectedSubject.value = fallback?.id ?? "";
-  selectedChapter.value = fallback?.chapters[0] ?? "";
+  selectedSubject.value = fallback?.id ?? 0;
+  selectedChapter.value = fallback?.chapters[0]?.id ?? 0;
   creatingSubject.value = false;
   creatingChapter.value = !selectedChapter.value;
   newSubject.value = "";
@@ -130,9 +140,9 @@ function reset() {
   chapterError.value = "";
 }
 
-function selectSubject(id: string) {
+function selectSubject(id: number) {
   selectedSubject.value = id;
-  selectedChapter.value = chaptersOf(id)[0] ?? "";
+  selectedChapter.value = chaptersOf(id)[0]?.id ?? 0;
   creatingChapter.value = !selectedChapter.value;
   newChapter.value = "";
   chapterError.value = "";
@@ -145,15 +155,14 @@ function startSubject() {
   focusLater(subjectInput);
 }
 
-function createSubject() {
-  const result = addSubject(newSubject.value, "📚");
+async function createSubject() {
+  const result = await addSubject(newSubject.value, "📚");
   if (!result.ok) {
     subjectError.value = result.error;
     return;
   }
-  const id = newSubject.value.trim();
   creatingSubject.value = false;
-  selectSubject(id);
+  selectSubject(result.subject.id);
   creatingChapter.value = true;
   focusLater(chapterInput);
 }
@@ -166,32 +175,38 @@ function startChapter() {
   focusLater(chapterInput);
 }
 
-function createChapter() {
-  const result = addChapter(selectedSubject.value, newChapter.value);
+async function createChapter() {
+  const result = await addChapter(selectedSubject.value, newChapter.value);
   if (!result.ok) {
     chapterError.value = result.error;
     return;
   }
-  selectedChapter.value = newChapter.value.trim();
+  selectedChapter.value = result.chapter.id;
   creatingChapter.value = false;
   newChapter.value = "";
 }
 
+function currentTarget(): TargetSelection | null {
+  if (!selectedSubject.value || !selectedChapter.value) return null;
+  return {
+    subjectId: selectedSubject.value,
+    chapterId: selectedChapter.value,
+    subjectName: selectedSubjectName.value,
+    chapterName: selectedChapterName.value,
+  };
+}
+
 function confirm() {
-  if (!selectedSubject.value || !selectedChapter.value) return;
-  emit("confirm", {
-    subject: selectedSubject.value,
-    chapter: selectedChapter.value,
-  });
+  const target = currentTarget();
+  if (!target) return;
+  emit("confirm", target);
 }
 
 /** 跳过识别，直接进入空白题目填写页 */
 function manual() {
-  if (!hasTarget.value) return;
-  emit("manual", {
-    subject: selectedSubject.value,
-    chapter: selectedChapter.value,
-  });
+  const target = currentTarget();
+  if (!target) return;
+  emit("manual", target);
 }
 
 function cancel() {
@@ -314,7 +329,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 :class="{ on: s.id === selectedSubject }"
                 @click="selectSubject(s.id)"
               >
-                {{ s.id }}
+                {{ s.name }}
               </button>
             </div>
 
@@ -357,13 +372,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <div v-if="chapters.length" class="chips">
               <button
                 v-for="c in chapters"
-                :key="c"
+                :key="c.id"
                 type="button"
                 class="chip"
-                :class="{ on: c === selectedChapter }"
-                @click="selectedChapter = c"
+                :class="{ on: c.id === selectedChapter }"
+                @click="selectedChapter = c.id"
               >
-                {{ c }}
+                {{ c.name }}
               </button>
             </div>
             <p v-else class="no-chapters">
@@ -396,8 +411,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 
         <footer class="foot">
           <div class="target">
-            已选：<b>{{ selectedSubject || "—" }}</b> /
-            <b>{{ selectedChapter || "—" }}</b>
+            已选：<b>{{ selectedSubjectName || "—" }}</b> /
+            <b>{{ selectedChapterName || "—" }}</b>
           </div>
           <div class="actions">
             <button type="button" class="ghost" @click="cancel">取消</button>

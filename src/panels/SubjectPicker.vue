@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
-import { subjectStore, type Subject } from "../data/store";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { subjectNameOf, subjectStore } from "../data/store";
+import type { SubjectId } from "../data/types";
 
-const props = defineProps<{ subject: Subject }>();
-const emit = defineEmits<{ select: [subject: Subject] }>();
+const props = defineProps<{ subject: SubjectId }>();
+const emit = defineEmits<{ select: [subject: SubjectId] }>();
 
 const open = ref(false);
 const root = ref<HTMLElement>();
+
+const subjectName = computed(() => subjectNameOf(props.subject));
 
 function toggle() {
   open.value = !open.value;
 }
 
-function choose(id: Subject) {
+function choose(id: SubjectId) {
   open.value = false;
   if (id !== props.subject) emit("select", id);
 }
@@ -50,7 +53,7 @@ onBeforeUnmount(() =>
       title="切换科目"
       @click="toggle"
     >
-      {{ subject }}
+      {{ subjectName }}
       <span class="chev" :class="{ up: open }">▾</span>
     </button>
 
@@ -64,7 +67,7 @@ onBeforeUnmount(() =>
           :class="{ current: s.id === subject }"
           @click="choose(s.id)"
         >
-          <span class="name">{{ s.id }}</span>
+          <span class="name">{{ s.name }}</span>
           <span v-if="s.id === subject" class="check">✓</span>
         </button>
       </div>
