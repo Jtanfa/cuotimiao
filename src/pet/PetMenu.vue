@@ -7,6 +7,7 @@ import type { PanelName } from "../ui/types";
 const props = defineProps<{
   subject: Subject;
   activePanel: PanelName;
+  processing: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -139,9 +140,15 @@ onBeforeUnmount(() =>
 
     <div class="divider" />
 
-    <button type="button" class="item" title="截图识别" @click="emit('shoot')">
-      <span class="ico">📷</span>
-      截图
+    <button
+      type="button"
+      class="item"
+      :class="{ locked: processing }"
+      :title="processing ? '正在处理上一道题' : '截图识别'"
+      @click="emit('shoot')"
+    >
+      <span class="ico">{{ processing ? "⏳" : "📷" }}</span>
+      {{ processing ? "处理中" : "截图" }}
     </button>
 
     <Transition name="subject">
@@ -261,6 +268,14 @@ onBeforeUnmount(() =>
 .item.subject.on {
   background: rgba(74, 108, 247, 0.1);
   color: #4a6cf7;
+}
+
+.item.locked {
+  color: #b7791f;
+}
+
+.item.locked:hover {
+  background: rgba(245, 158, 11, 0.08);
 }
 
 .ico {

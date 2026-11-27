@@ -33,9 +33,46 @@ const capturing = ref(false);
 const hintVisible = ref(true);
 let hintTimer: number | undefined;
 let chatterTimer: number | undefined;
-let busy = false;
+
+/** 同一时间只允许一道题在识别，结束后（或超时/异常）才解锁 */
+const processing = ref(false);
+const PROCESS_TIMEOUT = 30_000;
+const BUSY_LINE = "上一道题还在处理中，等它结束再交新的吧～";
+let activeRun = 0;
+let lockTimer: number | undefined;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function acquireTask() {
+  if (processing.value) return 0;
+
+  const id = ++activeRun;
+  processing.value = true;
+  window.clearTimeout(lockTimer);
+  lockTimer = window.setTimeout(() => {
+    if (activeRun !== id) return;
+    // 超时视为异常退出：让旧流程失效并解锁
+    activeRun += 1;
+    processing.value = false;
+    setMood("confused", 1600);
+    say("上一道题处理超时，已经解除锁定，可以重新提交啦～", 4600);
+  }, PROCESS_TIMEOUT);
+  return id;
+}
+
+function releaseTask(id: number) {
+  if (activeRun !== id) return;
+  activeRun += 1;
+  processing.value = false;
+  window.clearTimeout(lockTimer);
+  lockTimer = undefined;
+}
+
+const isTaskAlive = (id: number) => activeRun === id && processing.value;
+
+function busyFeedback() {
+  say(BUSY_LINE, 2600);
+}
 
 function hideHint() {
   hintVisible.value = false;
@@ -95,24 +132,39 @@ function onDoubleTap() {
 
 /** 把一张题目图片送到（目前是 mock 的）识别流程 */
 async function recognize(label: string) {
-  if (busy) return;
-  busy = true;
+  const task = acquireTask();
+  if (!task) {
+    busyFeedback();
+    return;
+  }
+
   hideHint();
   activePanel.value = null;
 
-  setMood("thinking");
-  say(pick(LINES.drop), 1500);
-  await wait(1500);
+  try {
+    setMood("thinking");
+    say(pick(LINES.drop), 1500);
+    await wait(1500);
+    if (!isTaskAlive(task)) return;
 
-  say(pick(LINES.thinking), 1600);
-  await wait(1700);
+    say(pick(LINES.thinking), 1600);
+    await wait(1700);
+    if (!isTaskAlive(task)) return;
 
-  say(`这张「${label}」看起来是道题……`, 2200);
-  await wait(2200);
+    say(`这张「${label}」看起来是道题……`, 2200);
+    await wait(2200);
+    if (!isTaskAlive(task)) return;
 
-  setMood("happy", 2600);
-  say("识别功能还没接上哦，等后端好了我就能帮你入库啦～", 4200);
-  busy = false;
+    setMood("happy", 2600);
+    say("识别功能还没接上哦，等后端好了我就能帮你入库啦～", 4200);
+  } catch {
+    if (isTaskAlive(task)) {
+      setMood("confused", 2000);
+      say("处理出错了，已经解除锁定，可以重新提交～", 4200);
+    }
+  } finally {
+    releaseTask(task);
+  }
 }
 
 function onFileDrop(file: File) {
@@ -122,6 +174,13 @@ function onFileDrop(file: File) {
 /** 截图：网页版走 getDisplayMedia，Windows / macOS 由浏览器弹窗选择屏幕 */
 async function onScreenshot() {
   if (capturing.value) return;
+
+  // 处理中不允许再开新的截图；上一道题结束/异常解锁后才能继续
+  if (processing.value) {
+    busyFeedback();
+    return;
+  }
+
   capturing.value = true;
   hideHint();
   setMood("thinking");
@@ -175,7 +234,12 @@ onMounted(() => {
   }, 12_000);
 
   chatterTimer = window.setInterval(() => {
-    if (activePanel.value === null && mood.value === "idle" && !bubble.value && !busy) {
+    if (
+      activePanel.value === null &&
+      mood.value === "idle" &&
+      !bubble.value &&
+      !processing.value
+    ) {
       say(pick(LINES.idle), 3600);
     }
   }, 22_000);
@@ -186,6 +250,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(hintTimer);
+  window.clearTimeout(lockTimer);
   window.clearInterval(chatterTimer);
   window.removeEventListener("dragover", preventDefault);
   window.removeEventListener("drop", onWindowDrop);
@@ -200,6 +265,7 @@ onBeforeUnmount(() => {
     :bubble="bubble"
     :subject="subject"
     :active-panel="activePanel"
+    :processing="processing"
     @tap="onTap"
     @double-tap="onDoubleTap"
     @file-drop="onFileDrop"

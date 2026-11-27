@@ -12,6 +12,7 @@ const props = defineProps<{
   bubble: string;
   subject: Subject;
   activePanel: PanelName;
+  processing: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -209,11 +210,19 @@ onBeforeUnmount(() => {
 
     <div class="pet-shadow" />
 
+    <Transition name="busy">
+      <div v-if="processing" class="busy-badge">
+        <i class="busy-spin" />
+        题目处理中
+      </div>
+    </Transition>
+
     <Transition name="menu">
       <div v-if="menuVisible" class="pet-menu-wrap">
         <PetMenu
           :subject="subject"
           :active-panel="activePanel"
+          :processing="processing"
           @open="emit('openPanel', $event)"
           @subject="emit('subject', $event)"
           @shoot="emit('shoot')"
@@ -222,8 +231,8 @@ onBeforeUnmount(() => {
     </Transition>
 
     <Transition name="ring">
-      <div v-if="dropActive" class="drop-ring">
-        <span>松手就识别</span>
+      <div v-if="dropActive" class="drop-ring" :class="{ busy: processing }">
+        <span>{{ processing ? "先等这道题处理完" : "松手就识别" }}</span>
       </div>
     </Transition>
   </div>
@@ -279,6 +288,52 @@ onBeforeUnmount(() => {
 .is-dragging .pet-shadow {
   transform: translateX(-50%) scale(0.78);
   opacity: 0.6;
+}
+
+/* 题目处理中：锁定新提交 */
+.busy-badge {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  box-shadow: 0 6px 18px rgba(23, 32, 52, 0.12);
+  font-size: 11px;
+  font-weight: 550;
+  color: #b7791f;
+  pointer-events: none;
+}
+
+.busy-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(245, 158, 11, 0.25);
+  border-top-color: #f59e0b;
+  animation: busy-spin 0.8s linear infinite;
+}
+
+.busy-enter-active,
+.busy-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.busy-enter-from,
+.busy-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+@keyframes busy-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* 悬停菜单：角色脚下 */
@@ -391,6 +446,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   letter-spacing: 0.04em;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+}
+
+.drop-ring.busy {
+  border-color: rgba(245, 158, 11, 0.85);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.drop-ring.busy span {
+  background: #f59e0b;
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
 }
 
 .ring-enter-active,
