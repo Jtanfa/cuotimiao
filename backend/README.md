@@ -1,0 +1,267 @@
+# 错题喵后端
+
+Python + FastAPI + PostgreSQL 16 + pgvector。
+
+这一期实现科目、章节、错题、摘要、归档、统计、同步识别和 IP 鉴权；聊天 / RAG 暂不实现。
+
+## 技术栈
+
+- Python 3.11+
+- FastAPI
+- SQLAlchemy 2.0
+- Alembic
+- PostgreSQL 16
+- pgvector（首个 migration 启用，后续做错题向量用）
+- pytest
+
+## 目录
+
+```text
+backend/
+  app/
+    main.py                 # FastAPI 入口
+    core/                   # 配置、数据库、时间、响应、异常、IP 白名单
+    api/                    # 路由
+    services/               # 业务逻辑
+    models.py               # SQLAlchemy 模型
+    schemas.py              # Pydantic 模型
+    question.py             # 题型识别、选项字母解析
+    seed.py                 # 种子数据脚本
+    seed_data.py            # 种子数据内容
+  alembic/                  # 数据库迁移
+  tests/                    # pytest
+  docker-compose.yml        # PostgreSQL + pgvector
+```
+
+## 启动
+
+```bash
+cd backend
+docker compose up -d db
+cp .env.example .env
+
+# 编辑 .env，填 DEEPSEEK_API_KEY
+# 默认只允许本机访问
+
+uv venv .venv
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+
+alembic upgrade head
+python -m app.seed
+
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+文档：
+
+- Swagger: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+- 健康检查: `http://127.0.0.1:8000/health`
+
+## 统一返回
+
+所有业务接口统一返回：
+
+```json
+{
+  "code": 0,
+  "msg": "ok",
+  "data": {}
+}
+```
+
+- `code = 0` 成功
+- 业务错误 `1xxxx`
+- 参数错误 `42200`
+- IP 未授权 `14001`
+- 识别超时 `13002`
+- 服务器错误 `50000`
+
+成功、参数错误、未授权、冲突等仍使用对应 HTTP 状态码；前端以 `code === 0` 判断成功。
+
+## IP 鉴权
+
+默认只允许：
+
+```env
+ALLOWED_IPS=127.0.0.1,::1
+IP_ALLOWLIST_ENABLED=true
+TRUST_PROXY=false
+```
+
+支持 CIDR：
+
+```env
+ALLOWED_IPS=127.0.0.1,::1,192.168.1.0/24
+```
+
+- `TRUST_PROXY=false` 时使用 `request.client.host`。
+- 部署在反向代理后，设置 `TRUST_PROXY=true`，读取 `X-Forwarded-For` 第一个 IP。
+- `/health` 不鉴权，方便探活。
+- 其他接口和 `/docs` 都走白名单。
+
+未授权返回：
+
+```json
+{
+  "code": 14001,
+  "msg": "IP 未授权",
+  "data": {
+    "clientIp": "192.168.1.23"
+  }
+}
+```
+
+## 接口
+
+### 健康检查
+
+```http
+GET /health
+```
+
+### 科目
+
+```http
+GET  /api/v1/subjects
+POST /api/v1/subjects
+GET  /api/v1/subjects/{subjectId}/chapters
+POST /api/v1/subjects/{subjectId}/chapters
+```
+
+### 错题
+
+```http
+GET    /api/v1/mistakes
+GET    /api/v1/mistakes/{id}
+POST   /api/v1/mistakes
+PATCH  /api/v1/mistakes/{id}
+DELETE /api/v1/mistakes/{id}
+PUT    /api/v1/mistakes/{id}/summaries
+POST   /api/v1/mistakes/{id}/master
+POST   /api/v1/mistakes/{id}/reviews
+```
+
+列表参数：
+
+| 参数 | 说明 |
+|---|---|
+| `subjectId` | 科目 ID |
+| `chapterId` | 章节 ID |
+| `status` | `active` / `mastered` / `all` |
+| `createdFrom` / `createdTo` | 录入日期筛选 |
+| `understoodFrom` / `understoodTo` | 掌握日期筛选 |
+| `sort` | `createdAt_desc` / `understoodAt_desc` |
+| `limit` / `offset` | 分页 |
+
+### 统计
+
+```http
+GET /api/v1/stats?subjectId=&chapterId=
+```
+
+返回：
+
+- `todayNew`：当天新增，包含已掌握
+- `total`：历史总数，包含已掌握
+- `active` / `mastered`
+- `pending` / `progressing`
+- `weekReviewed` / `weekly`：本周一到周日复习次数
+- `note`
+
+### 识别
+
+```http
+POST /api/v1/recognitions
+Content-Type: multipart/form-data
+```
+
+字段：
+
+| 字段 | 说明 |
+|---|---|
+| `subjectId` | 科目 ID |
+| `chapterId` | 章节 ID |
+| `image` | 题目图片 |
+
+同步返回识别结果，不做轮询。
+
+## DeepSeek OCR
+
+默认流程：
+
+```text
+图片
+  → DeepSeek OCR API 预提取文字
+  → deepseek-flash 视觉模型输出结构化 JSON
+  → 后端校验 / 归一化
+  → 确认页
+```
+
+配置：
+
+```env
+RECOGNITION_PROVIDER=deepseek
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_API_KEY=
+DEEPSEEK_VISION_MODEL=deepseek-flash
+DEEPSEEK_OCR_ENABLED=true
+DEEPSEEK_OCR_PURPOSE=text_recognition
+DEEPSEEK_THINKING=false
+```
+
+说明：
+
+- OCR 使用 `POST https://api.deepseek.com/v1/tools/ocr`。
+- 结构化使用 `POST https://api.deepseek.com/chat/completions`，模型 `deepseek-flash`。
+- OCR 失败不会阻断识别，会直接使用视觉模型，并在 `warnings` 里提示。
+- 没有配置 `DEEPSEEK_API_KEY` 或 `RECOGNITION_PROVIDER=mock` 时，自动走数据库里的模拟样例，方便本地开发。
+- 原图默认在识别结束后删除，`recognition_jobs` 只保留哈希、大小、模型、耗时、原始 JSON 和结果。
+- 如需保留原图，设置 `VISION_KEEP_ORIGINAL=true`。
+
+### 答案回填规则
+
+- 题干和选项总是尽量回填。
+- 学生作答和正确答案都能判断：两个都填。
+- 只有学生作答：只填我的答案，正确答案留空并提示。
+- 只有正确答案：只填正确答案，我的答案留空并提示。
+- 只识别到一处答案但无法判断来源：两个答案都留空，检测到的答案放 `detectedAnswer`，`answerSource=unknown`，并返回 warning。
+- 多选返回 `AC` / `ABD` 这样的字母串。
+- 识别结果不会直接入库，必须经过确认页 `POST /api/v1/mistakes`。
+
+## 识别任务表
+
+`recognition_jobs` 用于：
+
+- 审计每次识别
+- 保存模型原始 JSON
+- 通过部分唯一索引保证同时只有一个 `processing` 任务
+- 30 秒超时
+- 后续切换异步 OCR / RAG 时不用改表
+
+## 测试
+
+```bash
+cd backend
+source .venv/bin/activate
+pytest
+```
+
+测试使用内存 SQLite，不依赖本地 PostgreSQL；正式运行使用 PostgreSQL。
+
+## 常用命令
+
+```bash
+# 迁移
+alembic upgrade head
+
+# 回滚一个版本
+alembic downgrade -1
+
+# 重新灌种子数据（会清空业务表）
+python -m app.seed --force
+
+# 代码检查
+ruff check app tests
+```

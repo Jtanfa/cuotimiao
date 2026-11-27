@@ -16,8 +16,9 @@
                   ▼
         ┌──────────────────────────┐
         │ Python 服务端（独立部署） │
-        │ FastAPI · SQLite · RAG   │
-        │ OCR/VLM · Agent · FSRS   │
+        │ FastAPI · PostgreSQL     │
+        │ pgvector · DeepSeek OCR  │
+        │ Agent · FSRS（后续）      │
         └──────────────────────────┘
 ```
 
@@ -37,7 +38,7 @@ src/            前端（Vue 3 + TS）
   data/         科目 / 错题 / 统计 mock 数据
   api/          全部 HTTP 请求封装（待建）
 src-tauri/      Rust 壳
-backend/        Python 服务端（待建）
+backend/        Python 服务端（FastAPI + PostgreSQL，已实现科目 / 错题 / 统计 / 识别）
 ```
 
 ## 当前进度
@@ -65,7 +66,7 @@ backend/        Python 服务端（待建）
 - 拖动、双击、把图片拖到桌宠身上打开「录入题目」框，走假识别流程
 - 状态：待机 / 思考 / 开心 / 困惑 / 睡觉
 
-聊天内容目前是本地 mock（`src/chat/useChatSessions.ts`），错题与统计是 `src/data/mock.ts`，接后端时分别替换 `send()` 和数据源即可。
+聊天内容目前是本地 mock（`src/chat/useChatSessions.ts`），错题与统计仍由 `src/data/mock.ts` 提供；后端已经实现，前端接入 `backend/` 后即可替换数据源。后端包含科目、章节、错题、摘要、归档、统计、同步识别、IP 白名单和 DeepSeek OCR。
 
 ### 截图在桌面端的适配
 
@@ -89,6 +90,23 @@ npm install
 npm run dev          # 浏览器预览：http://localhost:1420
 npm run tauri dev    # 桌面窗口预览（需要 Rust）
 ```
+
+后端：
+
+```bash
+cd backend
+docker compose up -d db
+cp .env.example .env
+# 填 DEEPSEEK_API_KEY
+uv venv .venv
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+alembic upgrade head
+python -m app.seed
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+详见 `backend/README.md`。
 
 ## 打包
 
