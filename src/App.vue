@@ -8,8 +8,8 @@ import AnalysisPanel from "./panels/AnalysisPanel.vue";
 import ScreenshotPanel from "./panels/ScreenshotPanel.vue";
 import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
-import { STATS, type Subject } from "./data/mock";
-import { mistakeStore } from "./data/store";
+import type { Subject } from "./data/mock";
+import { createEmptyStats, subjectStore } from "./data/store";
 import {
   captureScreen,
   screenshotErrorText,
@@ -22,8 +22,10 @@ const activePanel = ref<PanelName>(null);
 const subject = ref<Subject>("数学");
 const petRect = ref({ x: 0, y: 0, w: 460, h: 620 });
 
-const mistakes = computed(() => mistakeStore[subject.value]);
-const stats = computed(() => STATS[subject.value]);
+const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
+const stats = computed(
+  () => subjectStore.stats[subject.value] ?? createEmptyStats(subject.value),
+);
 
 const shot = ref<string | null>(null);
 const capturing = ref(false);
@@ -63,6 +65,7 @@ function togglePanel(name: Exclude<PanelName, null>) {
 
 function changeSubject(next: Subject) {
   if (next === subject.value) return;
+  if (!subjectStore.list.some((s) => s.id === next)) return;
   subject.value = next;
   hideHint();
   setMood("happy", 1400);

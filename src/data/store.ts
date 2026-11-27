@@ -1,8 +1,15 @@
 import { reactive } from "vue";
-import { MISTAKES, type Mistake } from "./mock";
-
-/** 会话内共享的错题数据；接后端后由接口数据替换 */
-export const mistakeStore = reactive(MISTAKES);
+import {
+  MISTAKES,
+  STATS,
+  SUBJECTS,
+  type Mistake,
+  type Subject,
+  type SubjectInfo,
+  type SubjectStat,
+  type SummaryItem,
+} from "./mock";
+import { nowLocalIso } from "./time";
 
 export type Progress = 1 | 2 | 3;
 
@@ -11,6 +18,13 @@ export const PROGRESS_LABELS: Record<Progress, string> = {
   2: "在进步",
   3: "已掌握",
 };
+
+/** 会话内共享的科目 / 错题 / 统计数据；接后端后由接口数据替换 */
+export const subjectStore = reactive({
+  list: SUBJECTS.map((s) => ({ ...s })) as SubjectInfo[],
+  mistakes: { ...MISTAKES } as Record<string, Mistake[]>,
+  stats: { ...STATS } as Record<string, SubjectStat>,
+});
 
 /**
  * 进度规则：
@@ -25,24 +39,43 @@ export function progressOf(
   return item.summary.length > 0 ? 2 : 1;
 }
 
-function nowLocalIso() {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours(),
-  )}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+export function createEmptyStats(name = ""): SubjectStat {
+  return {
+    todayNew: 0,
+    total: 0,
+    weekReviewed: 0,
+    weekly: [0, 0, 0, 0, 0, 0, 0],
+    note: name
+      ? `还没有「${name}」的复习数据，录入第一道错题后这里就会有统计啦。`
+      : "还没有复习数据，录入第一道错题后这里就会有统计啦。",
+  };
+}
+
+/** 新增科目；同名或空名会被拒绝 */
+export function addSubject(name: string, icon: string) {
+  const id = name.trim();
+  if (!id) return { ok: false as const, error: "请输入科目名称" };
+  if (id.length > 10) return { ok: false as const, error: "科目名称最多 10 个字" };
+  if (subjectStore.list.some((s) => s.id === id)) {
+    return { ok: false as const, error: "这个科目已经存在" };
+  }
+
+  subjectStore.list.push({ id, icon });
+  subjectStore.mistakes[id] = [];
+  subjectStore.stats[id] = createEmptyStats(id);
+  return { ok: true as const };
 }
 
 function findMistake(id: string) {
-  for (const list of Object.values(mistakeStore)) {
+  for (const list of Object.values(subjectStore.mistakes)) {
     const item = list.find((m) => m.id === id);
     if (item) return item;
   }
   return undefined;
 }
 
-/** 用户手动更新摘要 */
-export function updateMistakeSummary(id: string, summary: string[]) {
+/** 用户手动更新摘要（每条摘要各自的录入时间在编辑器里维护） */
+export function updateMistakeSummary(id: string, summary: SummaryItem[]) {
   const item = findMistake(id);
   if (!item) return;
   item.summary = summary;
@@ -54,3 +87,5 @@ export function markUnderstood(id: string) {
   const item = findMistake(id);
   if (item) item.understood = true;
 }
+
+export type { Subject };

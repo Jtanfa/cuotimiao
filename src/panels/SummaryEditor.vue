@@ -1,21 +1,33 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import type { SummaryItem } from "../data/mock";
+import { formatMistakeDateTime, nowLocalIso } from "../data/time";
 
 const props = withDefaults(
   defineProps<{
-    items: string[];
+    items: SummaryItem[];
     tone?: "blue" | "amber";
   }>(),
   { tone: "blue" },
 );
 
-const emit = defineEmits<{ save: [items: string[]] }>();
+const emit = defineEmits<{ save: [items: SummaryItem[]] }>();
+
+interface DraftItem {
+  text: string;
+  createdAt?: string;
+}
 
 const editing = ref(false);
-const draft = ref<string[]>([]);
+const draft = ref<DraftItem[]>([]);
 
 function start() {
-  draft.value = props.items.length ? props.items.slice() : [""];
+  draft.value = props.items.length
+    ? props.items.map((item) => ({
+        text: item.text,
+        createdAt: item.createdAt,
+      }))
+    : [{ text: "" }];
   editing.value = true;
 }
 
@@ -25,7 +37,7 @@ function cancel() {
 }
 
 function add() {
-  draft.value.push("");
+  draft.value.push({ text: "" });
 }
 
 function remove(i: number) {
@@ -33,10 +45,26 @@ function remove(i: number) {
 }
 
 function save() {
-  const next = draft.value.map((s) => s.trim()).filter(Boolean);
+  const next = draft.value
+    .map((item) => ({
+      text: item.text.trim(),
+      createdAt: item.createdAt,
+    }))
+    .filter((item) => item.text)
+    .map((item) => ({
+      text: item.text,
+      createdAt: item.createdAt ?? nowLocalIso(),
+    }));
+
   emit("save", next);
   editing.value = false;
   draft.value = [];
+}
+
+function timeLabel(item: DraftItem) {
+  return item.createdAt
+    ? `录入 ${formatMistakeDateTime(item.createdAt)}`
+    : "保存后记录录入时间";
 }
 </script>
 
@@ -52,9 +80,14 @@ function save() {
 
     <template v-if="!editing">
       <ul v-if="items.length" class="list">
-        <li v-for="(s, i) in items" :key="i">
+        <li v-for="(item, i) in items" :key="i">
           <span class="dot">{{ i + 1 }}</span>
-          {{ s }}
+          <div class="item-body">
+            <p class="item-text">{{ item.text }}</p>
+            <span class="item-time">
+              录入 {{ formatMistakeDateTime(item.createdAt) }}
+            </span>
+          </div>
         </li>
       </ul>
       <p v-else class="empty">还没有摘要，点「手动更新」写一条吧。</p>
@@ -64,11 +97,16 @@ function save() {
       <div class="rows">
         <div v-for="(_, i) in draft" :key="i" class="row">
           <span class="dot">{{ i + 1 }}</span>
-          <textarea
-            v-model="draft[i]"
-            rows="2"
-            placeholder="写一句这道题的注意点…"
-          />
+          <div class="field">
+            <textarea
+              v-model="draft[i].text"
+              rows="2"
+              placeholder="写一句这道题的注意点…"
+            />
+            <span class="item-time">
+              {{ timeLabel(draft[i]) }}
+            </span>
+          </div>
           <button
             type="button"
             class="remove"
@@ -96,7 +134,7 @@ function save() {
   --accent: #4a6cf7;
   --accent-soft: rgba(74, 108, 247, 0.1);
   --accent-bg: rgba(74, 108, 247, 0.06);
-  margin-top: 10px;
+  margin-top: 9px;
   padding: 10px;
   border-radius: 10px;
   background: var(--accent-bg);
@@ -155,9 +193,6 @@ function save() {
 .list li {
   display: flex;
   gap: 7px;
-  font-size: 11.5px;
-  line-height: 1.65;
-  color: #4a5266;
 }
 
 .dot {
@@ -174,6 +209,27 @@ function save() {
   background: var(--accent-soft);
 }
 
+.item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #4a5266;
+  word-break: break-word;
+}
+
+.item-time {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: #a3aab9;
+}
+
 .empty {
   margin: 0;
   font-size: 11.5px;
@@ -184,7 +240,7 @@ function save() {
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .row {
@@ -193,9 +249,13 @@ function save() {
   gap: 6px;
 }
 
-.row textarea {
+.field {
   flex: 1;
   min-width: 0;
+}
+
+.row textarea {
+  width: 100%;
   padding: 6px 8px;
   border: 1px solid rgba(43, 50, 66, 0.12);
   border-radius: 8px;

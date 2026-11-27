@@ -3,7 +3,8 @@ import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
 import { markUnderstood, progressOf, updateMistakeSummary } from "../data/store";
-import { formatMistakeDate, type Mistake, type Subject } from "../data/mock";
+import type { Mistake, Subject } from "../data/mock";
+import { formatMistakeDate } from "../data/time";
 
 const props = defineProps<{
   open: boolean;

@@ -1,4 +1,7 @@
-export type Subject = "数学" | "语文" | "英语" | "物理" | "化学";
+import { addMinutesIso } from "./time";
+
+/** 科目名；支持在菜单里动态新增 */
+export type Subject = string;
 
 export interface SubjectInfo {
   id: Subject;
@@ -20,13 +23,27 @@ export interface Mistake {
   stem: string;
   myAnswer: string;
   correctAnswer: string;
-  summary: string[];
+  summary: SummaryItem[];
   /** 是否点击过「我明白啦」 */
   understood: boolean;
   /** 录入时间（本地 ISO 字符串） */
   createdAt: string;
   /** 摘要最后一次手动更新时间 */
   summaryUpdatedAt?: string;
+}
+
+export interface SummaryItem {
+  text: string;
+  /** 这条摘要的录入时间 */
+  createdAt: string;
+}
+
+/** 同一条错题的多条摘要，按录入顺序错开几分钟 */
+function summaryAt(createdAt: string, texts: string[]): SummaryItem[] {
+  return texts.map((text, i) => ({
+    text,
+    createdAt: addMinutesIso(createdAt, i * 4),
+  }));
 }
 
 export const MISTAKES: Record<Subject, Mistake[]> = {
@@ -49,10 +66,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "求函数 f(x)=x³-12x 在区间 [-3,3] 上的最大值与最小值。",
       myAnswer: "最大值 9，最小值 -9（只代了端点 x=±3）",
       correctAnswer: "最大值 16（x=-2），最小值 -16（x=2）",
-      summary: [
+      summary: summaryAt("2026-11-26T20:14:00", [
         "闭区间最值要比较「端点值 + 极值点」，只代端点会漏掉内部极值。",
         "先求 f'(x)=3x²-12，令其为 0 得 x=±2，再逐个代入。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-26T20:14:00",
     },
@@ -64,10 +81,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       myAnswer: "a≤0 时在定义域上递增；a>0 时在 (0,1/a) 递增，(1/a,+∞) 递减",
       correctAnswer:
         "答案同上，但必须先写定义域 x>0；a=0 要单独说明。",
-      summary: [
+      summary: summaryAt("2026-11-25T19:38:00", [
         "含参讨论第一步永远是定义域，ln x 要求 x>0。",
         "按 a≤0、a>0 分类，临界点 1/a 是否落在定义域内要判断。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-25T19:38:00",
     },
@@ -78,10 +95,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "求极限 lim(x→0) (sin x - x)/x³。",
       myAnswer: "0（用 sin x ~ x 直接替换）",
       correctAnswer: "-1/6（泰勒展开 sin x = x - x³/6 + o(x³)）",
-      summary: [
+      summary: summaryAt("2026-11-24T21:05:00", [
         "一阶等价无穷小会把分子直接消成 0，需要展开到三阶。",
         "分子出现「相减」时，先看最低阶是否抵消，再决定展开阶数。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-24T21:05:00",
     },
@@ -92,10 +109,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "已知 aₙ = n·2ⁿ，求数列 {aₙ} 的前 n 项和 Sₙ。",
       myAnswer: "Sₙ = (n-1)·2ⁿ + 2（符号写反了）",
       correctAnswer: "Sₙ = (n-1)·2ⁿ⁺¹ + 2",
-      summary: [
+      summary: summaryAt("2026-11-22T16:22:00", [
         "错位相减后，最后一项的指数是 n+1，不是 n。",
         "做完代 n=1 验算：S₁=2，公式必须也等于 2。",
-      ],
+      ]),
       understood: true,
       createdAt: "2026-11-22T16:22:00",
     },
@@ -108,10 +125,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "下列句中加点词的活用类型，与「沛公军霸上」中「军」相同的一项是？",
       myAnswer: "选 B，「数目」作名词",
       correctAnswer: "选 C，「王」名词作动词，意为「称王」",
-      summary: [
+      summary: summaryAt("2026-11-26T18:47:00", [
         "名词后面直接带宾语或处所，多半活用为动词。",
         "先还原句子成分，再判断词性，不要凭语感。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-26T18:47:00",
     },
@@ -122,10 +139,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "文中举「司马迁忍辱著《史记》」一例，主要作用是什么？",
       myAnswer: "说明古人写书很辛苦",
       correctAnswer: "作为事实论据，论证「逆境能激发人的创造力」这一观点",
-      summary: [
+      summary: summaryAt("2026-11-23T20:51:00", [
         "举例论证的答案要落到「证明了什么观点」，不能只复述例子。",
         "答题模板：举……的例子，具体有力地论证了……",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-23T20:51:00",
     },
@@ -138,10 +155,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "______ his homework, he went out to play. (finish)",
       myAnswer: "Finished",
       correctAnswer: "Having finished",
-      summary: [
+      summary: summaryAt("2026-11-25T21:30:00", [
         "动作发生在主句动作之前，用 having done 强调先后顺序。",
         "主语 he 与 finish 是主动关系，不能用过去分词。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-25T21:30:00",
     },
@@ -152,10 +169,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "She ______ the letter carefully before sealing it. A. glanced B. scanned C. studied",
       myAnswer: "B. scanned",
       correctAnswer: "C. studied",
-      summary: [
+      summary: summaryAt("2026-11-21T15:09:00", [
         "scan 强调快速查找信息，study 强调仔细看，与 carefully 更搭。",
         "完形填空先看副词和转折词，它们往往决定选项。",
-      ],
+      ]),
       understood: true,
       createdAt: "2026-11-21T15:09:00",
     },
@@ -168,10 +185,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "光滑水平面上，质量 m 和 2m 的两物块用轻绳相连，水平拉力 F 作用在 2m 上，求绳中张力。",
       myAnswer: "T = F/2",
       correctAnswer: "T = F/3",
-      summary: [
+      summary: summaryAt("2026-11-24T19:10:00", [
         "先整体求加速度 a=F/(3m)，再隔离 m 得 T=ma=F/3。",
         "连接体问题：先整体、后隔离，不要直接按质量比例分力。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-24T19:10:00",
     },
@@ -182,10 +199,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "条形磁铁 N 极向下插入线圈，从上往下看，感应电流方向是？",
       myAnswer: "顺时针",
       correctAnswer: "逆时针",
-      summary: [
+      summary: summaryAt("2026-11-20T20:36:00", [
         "先判断原磁通方向（向下）和变化（增大），感应磁场要向上。",
         "右手螺旋定则：感应磁场向上 → 从上往下看为逆时针。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-20T20:36:00",
     },
@@ -198,10 +215,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "反应 N₂ + 3H₂ ⇌ 2NH₃（放热）达到平衡后，升高温度，平衡如何移动？",
       myAnswer: "向正反应方向移动",
       correctAnswer: "向逆反应方向移动，NH₃ 产率降低",
-      summary: [
+      summary: summaryAt("2026-11-26T21:18:00", [
         "放热反应升温，平衡向吸热方向（逆反应）移动。",
         "记住「升温向吸热，加压向气体分子数少的一侧」。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-26T21:18:00",
     },
@@ -212,10 +229,10 @@ export const MISTAKES: Record<Subject, Mistake[]> = {
       stem: "铜锌原电池中，锌片和铜片分别作什么极？电子流向如何？",
       myAnswer: "锌作正极，电子由铜流向锌",
       correctAnswer: "锌作负极，电子由锌经导线流向铜",
-      summary: [
+      summary: summaryAt("2026-11-19T18:55:00", [
         "活泼金属失电子作负极，电子从负极流向正极。",
         "口诀：负失氧、正得还；电子外电路，离子内电路。",
-      ],
+      ]),
       understood: false,
       createdAt: "2026-11-19T18:55:00",
     },
@@ -330,14 +347,4 @@ export function questionImage(m: Mistake): string {
 </svg>`;
 
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
-/** 2026-11-26T20:14:00 -> 11-26 */
-export function formatMistakeDate(iso: string) {
-  return iso.slice(5, 10);
-}
-
-/** 2026-11-26T20:14:00 -> 2026-11-26 20:14 */
-export function formatMistakeDateTime(iso: string) {
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
 }

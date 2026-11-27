@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import SummaryEditor from "./SummaryEditor.vue";
-import { formatMistakeDateTime } from "../data/mock";
+import type { SummaryItem } from "../data/mock";
+import { formatMistakeDateTime } from "../data/time";
 
 const props = withDefaults(
   defineProps<{
-    items: string[];
+    items: SummaryItem[];
     createdAt: string;
     updatedAt?: string;
     understood: boolean;
@@ -15,7 +16,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  save: [items: string[]];
+  save: [items: SummaryItem[]];
   understood: [];
 }>();
 
@@ -29,9 +30,14 @@ function markUnderstood() {
 <template>
   <div class="mistake-summary" :class="`tone-${tone}`">
     <div class="bar">
-      <button type="button" class="toggle" @click="expanded = !expanded">
-        {{ expanded ? "收起解析" : "查看解析摘要" }}
-        <span class="arrow" :class="{ up: expanded }">▾</span>
+      <button
+        type="button"
+        class="toggle"
+        :class="{ open: expanded }"
+        @click="expanded = !expanded"
+      >
+        <span class="chev" :class="{ up: expanded }">▸</span>
+        {{ expanded ? "收起摘要" : "查看摘要" }}
       </button>
 
       <button
@@ -69,12 +75,16 @@ function markUnderstood() {
 .mistake-summary {
   --accent: #4a6cf7;
   --accent-soft: rgba(74, 108, 247, 0.1);
+  --accent-border: rgba(74, 108, 247, 0.3);
+  --accent-bg: rgba(74, 108, 247, 0.05);
   margin-top: 9px;
 }
 
 .mistake-summary.tone-amber {
   --accent: #b7791f;
   --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-border: rgba(245, 158, 11, 0.38);
+  --accent-bg: rgba(245, 158, 11, 0.07);
 }
 
 .bar {
@@ -87,26 +97,37 @@ function markUnderstood() {
 .toggle {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 11.5px;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-bg);
+  font-size: 10.5px;
+  font-weight: 600;
   color: var(--accent);
   cursor: pointer;
+  transition:
+    background 0.15s ease,
+    transform 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .toggle:hover {
-  text-decoration: underline;
+  background: var(--accent-soft);
 }
 
-.arrow {
-  font-size: 9px;
+.toggle:active {
+  transform: scale(0.95);
+}
+
+.chev {
+  font-size: 8px;
+  line-height: 1;
   transition: transform 0.18s ease;
 }
 
-.arrow.up {
-  transform: rotate(180deg);
+.chev.up {
+  transform: rotate(90deg);
 }
 
 .aware {
