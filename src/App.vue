@@ -21,7 +21,7 @@ const { mood, bubble, say, setMood } = usePetState();
 
 const activePanel = ref<PanelName>(null);
 const subject = ref<Subject>("数学");
-const petRect = ref({ x: 0, y: 0, w: 460, h: 620 });
+const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
 const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
 const allMistakes = computed(() =>

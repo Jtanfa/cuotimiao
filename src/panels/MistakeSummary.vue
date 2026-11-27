@@ -11,8 +11,9 @@ const props = withDefaults(
     updatedAt?: string;
     understood: boolean;
     tone?: "blue" | "amber";
+    defaultExpanded?: boolean;
   }>(),
-  { updatedAt: "", tone: "blue" },
+  { updatedAt: "", tone: "blue", defaultExpanded: false },
 );
 
 const emit = defineEmits<{
@@ -20,7 +21,7 @@ const emit = defineEmits<{
   understood: [];
 }>();
 
-const expanded = ref(false);
+const expanded = ref(props.defaultExpanded);
 
 function markUnderstood() {
   if (!props.understood) emit("understood");

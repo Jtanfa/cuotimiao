@@ -25,8 +25,8 @@ const emit = defineEmits<{
   shoot: [];
 }>();
 
-const WIDTH = 230;
-const HEIGHT = 310;
+const WIDTH = 288;
+const HEIGHT = 388;
 
 const stage = ref<InstanceType<typeof Live2DStage>>();
 const menuWrap = ref<HTMLElement>();
@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
 
 .pet-bubble {
   position: absolute;
-  bottom: 246px;
+  bottom: 308px;
   left: 50%;
   z-index: 2;
   transform: translateX(-50%);
@@ -297,10 +297,10 @@ onBeforeUnmount(() => {
 
 .pet-shadow {
   position: absolute;
-  bottom: 4px;
+  bottom: 5px;
   left: 50%;
-  width: 95px;
-  height: 13px;
+  width: 119px;
+  height: 16px;
   transform: translateX(-50%);
   border-radius: 50%;
   background: radial-gradient(

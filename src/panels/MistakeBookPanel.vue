@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
 import MistakeSummary from "./MistakeSummary.vue";
+import MistakeDetail from "./MistakeDetail.vue";
 import {
   addChapter,
   chaptersOf,
@@ -24,6 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; subject: [subject: Subject] }>();
 
 const chapterFilter = ref("全部");
+const selected = ref<Mistake | null>(null);
 const addingChapter = ref(false);
 const newChapter = ref("");
 const chapterError = ref("");
@@ -46,11 +48,23 @@ const visibleMistakes = computed(() =>
     : props.mistakes.filter((m) => m.chapter === chapterFilter.value),
 );
 
-const subtitle = computed(() =>
-  chapterFilter.value === "全部"
+const subtitle = computed(() => {
+  if (selected.value) {
+    return `${selected.value.chapter} · ${selected.value.topic}`;
+  }
+  return chapterFilter.value === "全部"
     ? `共 ${props.mistakes.length} 道 · 按章节整理`
-    : `${chapterFilter.value} · ${visibleMistakes.value.length} 道`,
-);
+    : `${chapterFilter.value} · ${visibleMistakes.value.length} 道`;
+});
+
+function openDetail(m: Mistake) {
+  selected.value = m;
+  void nextTick(() => {
+    document
+      .querySelector(".float-panel .body")
+      ?.scrollTo({ top: 0, behavior: "auto" });
+  });
+}
 
 function selectChapter(name: string) {
   chapterFilter.value = name;
@@ -108,6 +122,7 @@ watch(
   () => props.subject,
   () => {
     chapterFilter.value = "全部";
+    selected.value = null;
     addingChapter.value = false;
     chapterError.value = "";
     subjectOpen.value = false;
@@ -118,7 +133,10 @@ watch(
 watch(
   () => props.open,
   (open) => {
-    if (!open) subjectOpen.value = false;
+    if (!open) {
+      subjectOpen.value = false;
+      selected.value = null;
+    }
   },
 );
 </script>
@@ -166,102 +184,121 @@ watch(
       </div>
     </template>
 
-    <div class="chapter-bar">
-      <button
-        type="button"
-        class="chapter-chip"
-        :class="{ on: chapterFilter === '全部' }"
-        @click="selectChapter('全部')"
-      >
-        全部 <em>{{ mistakes.length }}</em>
-      </button>
-      <button
-        v-for="c in chapterOptions"
-        :key="c.name"
-        type="button"
-        class="chapter-chip"
-        :class="{ on: chapterFilter === c.name }"
-        @click="selectChapter(c.name)"
-      >
-        {{ c.name }} <em>{{ c.count }}</em>
-      </button>
-      <button type="button" class="chapter-chip add" @click="startAddChapter">
-        ＋ 章节
-      </button>
-    </div>
+    <MistakeDetail
+      v-if="selected"
+      :mistake="selected"
+      :understood="selected.understood"
+      :level="progressOf(selected)"
+      tone="blue"
+      @back="selected = null"
+      @save="updateMistakeSummary(selected.id, $event)"
+      @understood="markUnderstood(selected.id)"
+    />
 
-    <Transition name="chapter-form">
-      <div v-if="addingChapter" class="chapter-form">
-        <input
-          v-model="newChapter"
-          type="text"
-          maxlength="12"
-          placeholder="新章节名称，如 圆锥曲线"
-          @keydown.enter.prevent="submitChapter"
-          @keydown.esc.prevent.stop="cancelAddChapter"
-        />
-        <button type="button" class="mini primary" @click="submitChapter">
-          添加
+    <template v-else>
+      <div class="chapter-bar">
+        <button
+          type="button"
+          class="chapter-chip"
+          :class="{ on: chapterFilter === '全部' }"
+          @click="selectChapter('全部')"
+        >
+          全部 <em>{{ mistakes.length }}</em>
         </button>
-        <button type="button" class="mini ghost" @click="cancelAddChapter">
-          取消
+        <button
+          v-for="c in chapterOptions"
+          :key="c.name"
+          type="button"
+          class="chapter-chip"
+          :class="{ on: chapterFilter === c.name }"
+          @click="selectChapter(c.name)"
+        >
+          {{ c.name }} <em>{{ c.count }}</em>
         </button>
-        <p v-if="chapterError" class="chapter-error">{{ chapterError }}</p>
+        <button type="button" class="chapter-chip add" @click="startAddChapter">
+          ＋ 章节
+        </button>
       </div>
-    </Transition>
 
-    <div v-if="visibleMistakes.length === 0" class="empty">
-      <div class="empty-emoji">{{ mistakes.length === 0 ? "🍃" : "📂" }}</div>
-      <p class="empty-title">
-        {{
-          mistakes.length === 0
-            ? "这个科目还没有错题"
-            : `「${chapterFilter}」还没有错题`
-        }}
-      </p>
-      <p class="empty-sub">
-        {{
-          mistakes.length === 0
-            ? "把题目图片拖到喵身上，就能录进来啦。"
-            : "上传题目时选择这个章节，就会出现在这里。"
-        }}
-      </p>
-    </div>
+      <Transition name="chapter-form">
+        <div v-if="addingChapter" class="chapter-form">
+          <input
+            v-model="newChapter"
+            type="text"
+            maxlength="12"
+            placeholder="新章节名称，如 圆锥曲线"
+            @keydown.enter.prevent="submitChapter"
+            @keydown.esc.prevent.stop="cancelAddChapter"
+          />
+          <button type="button" class="mini primary" @click="submitChapter">
+            添加
+          </button>
+          <button type="button" class="mini ghost" @click="cancelAddChapter">
+            取消
+          </button>
+          <p v-if="chapterError" class="chapter-error">{{ chapterError }}</p>
+        </div>
+      </Transition>
 
-    <div v-else class="list">
-      <article v-for="m in visibleMistakes" :key="m.id" class="card">
-        <div class="card-head">
-          <div class="card-title">
-            <span class="chapter-tag">{{ m.chapter }}</span>
-            <span class="topic">{{ m.topic }}</span>
-            <span class="date">{{ formatMistakeDate(m.createdAt) }}</span>
+      <div v-if="visibleMistakes.length === 0" class="empty">
+        <div class="empty-emoji">{{ mistakes.length === 0 ? "🍃" : "📂" }}</div>
+        <p class="empty-title">
+          {{
+            mistakes.length === 0
+              ? "这个科目还没有错题"
+              : `「${chapterFilter}」还没有错题`
+          }}
+        </p>
+        <p class="empty-sub">
+          {{
+            mistakes.length === 0
+              ? "把题目图片拖到喵身上，就能录进来啦。"
+              : "上传题目时选择这个章节，就会出现在这里。"
+          }}
+        </p>
+      </div>
+
+      <div v-else class="list">
+        <article v-for="m in visibleMistakes" :key="m.id" class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="chapter-tag">{{ m.chapter }}</span>
+              <span class="topic">{{ m.topic }}</span>
+              <span class="date">{{ formatMistakeDate(m.createdAt) }}</span>
+            </div>
+            <ProgressBadge :level="progressOf(m)" />
           </div>
-          <ProgressBadge :level="progressOf(m)" />
-        </div>
 
-        <p class="stem">{{ m.stem }}</p>
+          <p class="stem">{{ m.stem }}</p>
 
-        <div class="answer wrong">
-          <span class="answer-label">我的答案</span>
-          <span class="answer-text">{{ m.myAnswer }}</span>
-        </div>
-        <div class="answer right">
-          <span class="answer-label">正确答案</span>
-          <span class="answer-text">{{ m.correctAnswer }}</span>
-        </div>
+          <div class="answer wrong">
+            <span class="answer-label">我的答案</span>
+            <span class="answer-text">{{ m.myAnswer }}</span>
+          </div>
+          <div class="answer right">
+            <span class="answer-label">正确答案</span>
+            <span class="answer-text">{{ m.correctAnswer }}</span>
+          </div>
 
-        <MistakeSummary
-          :key="m.id"
-          :items="m.summary"
-          :created-at="m.createdAt"
-          :updated-at="m.summaryUpdatedAt"
-          :understood="m.understood"
-          tone="blue"
-          @save="updateMistakeSummary(m.id, $event)"
-          @understood="markUnderstood(m.id)"
-        />
-      </article>
-    </div>
+          <MistakeSummary
+            :key="m.id"
+            :items="m.summary"
+            :created-at="m.createdAt"
+            :updated-at="m.summaryUpdatedAt"
+            :understood="m.understood"
+            tone="blue"
+            @save="updateMistakeSummary(m.id, $event)"
+            @understood="markUnderstood(m.id)"
+          />
+
+          <div class="card-foot">
+            <button type="button" class="detail-link" @click="openDetail(m)">
+              查看详情 →
+            </button>
+          </div>
+        </article>
+      </div>
+    </template>
   </FloatingPanel>
 </template>
 
@@ -556,10 +593,15 @@ watch(
 }
 
 .stem {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   margin: 9px 0 10px;
   font-size: 12.5px;
   line-height: 1.7;
   color: #3c4459;
+  word-break: break-word;
 }
 
 .answer {
@@ -595,8 +637,35 @@ watch(
 }
 
 .answer-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  min-width: 0;
   color: #4a5266;
   word-break: break-word;
+}
+
+.card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.detail-link {
+  padding: 3px 9px;
+  border: 1px solid rgba(74, 108, 247, 0.26);
+  border-radius: 999px;
+  background: rgba(74, 108, 247, 0.06);
+  font-size: 10px;
+  font-weight: 600;
+  color: #4a6cf7;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.detail-link:hover {
+  background: rgba(74, 108, 247, 0.13);
 }
 
 .empty {

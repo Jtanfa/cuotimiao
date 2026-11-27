@@ -387,9 +387,6 @@ onBeforeUnmount(() => {
   border-radius: 20px;
   background: rgba(252, 253, 255, 0.93);
   border: 1px solid rgba(255, 255, 255, 0.9);
-  box-shadow:
-    0 28px 64px rgba(23, 32, 52, 0.24),
-    0 2px 8px rgba(23, 32, 52, 0.08);
   backdrop-filter: blur(26px) saturate(1.25);
   overflow: hidden;
   color: #2b3242;
@@ -422,7 +419,6 @@ onBeforeUnmount(() => {
   width: 238px;
   background: rgba(251, 252, 255, 0.99);
   border-right: 1px solid rgba(43, 50, 66, 0.08);
-  box-shadow: 14px 0 32px rgba(23, 32, 52, 0.12);
   transform: translateX(-100%);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
