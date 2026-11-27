@@ -6,9 +6,15 @@ import MistakeSummary from "./MistakeSummary.vue";
 import MistakeDetail from "./MistakeDetail.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
 import SubjectPicker from "./SubjectPicker.vue";
+import TimeFilter from "./TimeFilter.vue";
 import { updateMistakeSummary } from "../data/store";
 import type { Mistake, Subject } from "../data/mock";
 import { formatMistakeDate } from "../data/time";
+import {
+  formatRangeBounds,
+  inDateRange,
+  type PanelFilterRequest,
+} from "../data/dateRange";
 
 const props = defineProps<{
   open: boolean;
@@ -16,11 +22,15 @@ const props = defineProps<{
   /** 归档页自己的学科筛选，和桌宠菜单互不影响 */
   subject: Subject;
   mistakes: Mistake[];
+  /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
+  filterRequest: PanelFilterRequest;
 }>();
 
 const emit = defineEmits<{ close: []; subject: [subject: Subject] }>();
 
 const chapterFilter = ref("全部");
+const rangeStart = ref("");
+const rangeEnd = ref("");
 const selected = ref<Mistake | null>(null);
 
 const archived = computed(() =>
@@ -34,19 +44,44 @@ const archived = computed(() =>
     ),
 );
 
+/** 归档页按「掌握时间」筛选 */
+const timeFiltered = computed(() =>
+  archived.value.filter((m) =>
+    inDateRange(
+      m.understoodAt ?? m.createdAt,
+      rangeStart.value,
+      rangeEnd.value,
+    ),
+  ),
+);
+
 /** 章节 tab 跟随当前学科，只列出真正有归档题目的章节 */
 const chapterOptions = computed(() => {
   const counts = new Map<string, number>();
-  for (const m of archived.value) {
+  for (const m of timeFiltered.value) {
     counts.set(m.chapter, (counts.get(m.chapter) ?? 0) + 1);
   }
-  return [...counts.entries()].map(([name, count]) => ({ name, count }));
+  const options = [...counts.entries()].map(([name, count]) => ({
+    name,
+    count,
+  }));
+  if (
+    chapterFilter.value !== "全部" &&
+    !options.some((option) => option.name === chapterFilter.value)
+  ) {
+    options.unshift({ name: chapterFilter.value, count: 0 });
+  }
+  return options;
 });
 
 const visible = computed(() =>
   chapterFilter.value === "全部"
-    ? archived.value
-    : archived.value.filter((m) => m.chapter === chapterFilter.value),
+    ? timeFiltered.value
+    : timeFiltered.value.filter((m) => m.chapter === chapterFilter.value),
+);
+
+const rangeText = computed(() =>
+  formatRangeBounds(rangeStart.value, rangeEnd.value),
 );
 
 const subtitle = computed(() => {
@@ -54,10 +89,30 @@ const subtitle = computed(() => {
     return `${selected.value.subject} / ${selected.value.chapter} · ${selected.value.topic}`;
   }
   if (chapterFilter.value === "全部") {
-    return `${props.subject} · 共 ${archived.value.length} 道 · 点过「我明白啦」的题目都在这里`;
+    const base = `${props.subject} · 共 ${timeFiltered.value.length} 道 · 点过「我明白啦」的题目都在这里`;
+    return rangeText.value ? `${base} · ${rangeText.value}` : base;
   }
-  return `${props.subject} · ${chapterFilter.value} · ${visible.value.length} 道已掌握`;
+  const base = `${props.subject} · ${chapterFilter.value} · ${visible.value.length} 道已掌握`;
+  return rangeText.value ? `${base} · ${rangeText.value}` : base;
 });
+
+const emptyTitle = computed(() => {
+  if (archived.value.length === 0) {
+    return `「${props.subject}」还没有归档的错题`;
+  }
+  if (rangeText.value) {
+    return chapterFilter.value === "全部"
+      ? "这段时间还没有归档的错题"
+      : `「${chapterFilter.value}」在这段时间还没有归档`;
+  }
+  return `「${chapterFilter.value}」还没有归档`;
+});
+
+const emptySub = computed(() =>
+  rangeText.value
+    ? "换个时间范围看看，或清空日期筛选。"
+    : "在错题本或随机复习里点「我明白啦」，题目就会自动归档到这里。",
+);
 
 /** 详情页的关闭按钮只退回列表，不收起整个面板 */
 function onPanelClose() {
@@ -86,13 +141,23 @@ function onCardKeydown(e: KeyboardEvent, m: Mistake) {
   }
 }
 
+function chooseSubject(id: Subject) {
+  if (id === props.subject) return;
+  chapterFilter.value = "全部";
+  selected.value = null;
+  emit("subject", id);
+}
+
 watch(
-  () => props.subject,
+  () => props.filterRequest.nonce,
   () => {
-    chapterFilter.value = "全部";
+    const request = props.filterRequest;
+    chapterFilter.value = request.chapter || "全部";
+    rangeStart.value = request.range?.start ?? "";
+    rangeEnd.value = request.range?.end ?? "";
     selected.value = null;
   },
-  { flush: "sync" },
+  { immediate: true },
 );
 
 watch(
@@ -120,7 +185,7 @@ watch(
       <SubjectPicker
         v-if="!selected"
         :subject="subject"
-        @select="emit('subject', $event)"
+        @select="chooseSubject"
       />
     </template>
 
@@ -143,7 +208,7 @@ watch(
           :class="{ on: chapterFilter === '全部' }"
           @click="chapterFilter = '全部'"
         >
-          全部 <em>{{ archived.length }}</em>
+          全部 <em>{{ timeFiltered.length }}</em>
         </button>
         <button
           v-for="c in chapterOptions"
@@ -157,18 +222,16 @@ watch(
         </button>
       </div>
 
+      <TimeFilter
+        v-model:start="rangeStart"
+        v-model:end="rangeEnd"
+        basis-label="掌握时间"
+      />
+
       <div v-if="visible.length === 0" class="empty">
         <div class="empty-emoji">🌱</div>
-        <p class="empty-title">
-          {{
-            archived.length === 0
-              ? `「${subject}」还没有归档的错题`
-              : `「${chapterFilter}」还没有归档`
-          }}
-        </p>
-        <p class="empty-sub">
-          在错题本或随机复习里点「我明白啦」，题目就会自动归档到这里。
-        </p>
+        <p class="empty-title">{{ emptyTitle }}</p>
+        <p class="empty-sub">{{ emptySub }}</p>
       </div>
 
       <div v-else class="list">

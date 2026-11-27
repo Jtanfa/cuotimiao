@@ -12,6 +12,11 @@ import { usePetState } from "./pet/usePetState";
 import { LINES, pick, type PetMood } from "./pet/lines";
 import type { Subject } from "./data/mock";
 import { mockRecognition, type RecognitionResult } from "./data/recognition";
+import {
+  presetRange,
+  type DateRange,
+  type PanelFilterRequest,
+} from "./data/dateRange";
 import { addMistake, createEmptyStats, subjectStore } from "./data/store";
 import {
   captureScreen,
@@ -28,6 +33,25 @@ const subject = ref<Subject>("数学");
 const bookSubject = ref<Subject>("数学");
 /** 归档页自己的学科筛选；每次打开默认跟随桌宠脚下的学科 */
 const archiveSubject = ref<Subject>("数学");
+/** 列表页的章节 / 时间筛选请求；nonce 变化时面板重新应用 */
+const bookFilter = ref<PanelFilterRequest>({
+  chapter: "全部",
+  range: null,
+  nonce: 0,
+});
+const archiveFilter = ref<PanelFilterRequest>({
+  chapter: "全部",
+  range: null,
+  nonce: 0,
+});
+let filterSeq = 0;
+
+function nextFilter(
+  chapter = "全部",
+  range: DateRange | null = null,
+): PanelFilterRequest {
+  return { chapter, range, nonce: ++filterSeq };
+}
 const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
 const mistakes = computed(() => subjectStore.mistakes[subject.value] ?? []);
@@ -45,7 +69,6 @@ const capturing = ref(false);
 const dialogError = ref("");
 
 interface PendingSubmission {
-  task: number;
   label: string;
   source: "drop" | "shot";
   preview: string | null;
@@ -62,6 +85,7 @@ interface RecognitionDraft {
   chapter: string;
   preview: string | null;
   objectUrl: string | null;
+  mode: "recognize" | "manual";
   sample: RecognitionResult;
 }
 
@@ -166,9 +190,38 @@ function togglePanel(name: Exclude<PanelName, null>) {
     setMood("idle");
     return;
   }
-  // 归档每次打开都从桌宠脚下的学科开始，但进来之后自己切换不影响桌宠
-  if (name === "archive") archiveSubject.value = subject.value;
+  // 从桌宠菜单进入时带上当前学科，其余筛选条件保持默认
+  if (name === "book") {
+    bookSubject.value = subject.value;
+    bookFilter.value = nextFilter();
+  } else if (name === "archive") {
+    archiveSubject.value = subject.value;
+    archiveFilter.value = nextFilter();
+  }
   activePanel.value = name;
+}
+
+/** 数据分析点击统计卡：带着科目 / 章节（和今日条件）跳到错题本或归档 */
+function onAnalysisJump(payload: {
+  target: "book" | "archive";
+  chapter: string;
+  today: boolean;
+}) {
+  hideHint();
+  const chapter = payload.chapter || "全部";
+  if (payload.target === "book") {
+    bookSubject.value = subject.value;
+    bookFilter.value = nextFilter(
+      chapter,
+      payload.today ? presetRange("today") : null,
+    );
+    activePanel.value = "book";
+  } else {
+    archiveSubject.value = subject.value;
+    archiveFilter.value = nextFilter(chapter, null);
+    activePanel.value = "archive";
+  }
+  setMood("happy", 1200);
 }
 
 function changeSubject(next: Subject) {
@@ -206,7 +259,7 @@ function onDoubleTap() {
   say(pick(LINES.doubleTap));
 }
 
-/** 打开「科目 · 章节」二级框，锁定提交位 */
+/** 打开「科目 · 章节」二级框；真正开始识别时才占用处理位 */
 function startSubmission(
   source: "drop" | "shot",
   label: string,
@@ -218,14 +271,16 @@ function startSubmission(
     say("先把刚才识别出的题目确认一下哦～", 2800);
     return false;
   }
-
-  const task = acquireTask(false);
-  if (!task) {
+  if (pending.value) {
+    say("先把这道题的科目和章节选好吧～", 2600);
+    return false;
+  }
+  if (processing.value) {
     busyFeedback();
     return false;
   }
 
-  pending.value = { task, label, source, preview, objectUrl, file };
+  pending.value = { label, source, preview, objectUrl, file };
   pickerDefaultSubject.value = subject.value;
   pickerOpen.value = true;
   dialogError.value = "";
@@ -233,8 +288,8 @@ function startSubmission(
   say(
     preview
       ? "先给这道题选个科目和章节吧～"
-      : "点下面的加号，把题目截下来吧～",
-    2600,
+      : "点下面的加号截图识别，或直接手动录入～",
+    2800,
   );
   return true;
 }
@@ -261,6 +316,7 @@ async function runRecognition(
       chapter: target.chapter,
       preview,
       objectUrl,
+      mode: "recognize",
       sample: mockRecognition(target.subject, target.chapter),
     };
 
@@ -286,13 +342,19 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
     pickerOpen.value = false;
     return;
   }
-  if (!isTaskAlive(current.task)) {
-    cleanupPending();
+  if (!current.preview) return;
+  if (processing.value) {
+    busyFeedback();
     return;
   }
-  if (!current.preview) return;
 
-  const { task, objectUrl } = current;
+  const task = acquireTask(true);
+  if (!task) {
+    busyFeedback();
+    return;
+  }
+
+  const { objectUrl } = current;
   if (subjectStore.list.some((s) => s.id === target.subject)) {
     bookSubject.value = target.subject;
   }
@@ -301,8 +363,41 @@ function onTargetConfirm(target: { subject: string; chapter: string }) {
   pending.value = null;
   activePanel.value = null;
 
-  armLockTimeout(task);
   void runRecognition(target, task, current.preview, objectUrl);
+}
+
+/** 归类框点「手动录入」：不跑识别，直接打开空白确认页 */
+function onManualRecord(target: { subject: string; chapter: string }) {
+  if (!pending.value) {
+    pickerOpen.value = false;
+    return;
+  }
+  if (!subjectStore.list.some((s) => s.id === target.subject)) {
+    cleanupPending();
+    return;
+  }
+
+  cleanupPending();
+
+  review.value = {
+    subject: target.subject,
+    chapter: target.chapter,
+    preview: null,
+    objectUrl: null,
+    mode: "manual",
+    sample: {
+      topic: "",
+      stem: "",
+      type: "short",
+      options: [],
+      myAnswer: "",
+      correctAnswer: "",
+    },
+  };
+
+  activePanel.value = null;
+  setMood("idle");
+  say("手动录入也可以，填好题干和答案就行～", 3200);
 }
 
 /** 确认页点「确定」：这时才真正生成错题并入库 */
@@ -324,6 +419,7 @@ function onReviewConfirm(values: RecognitionResult) {
   if (subjectStore.list.some((s) => s.id === draft.subject)) {
     bookSubject.value = draft.subject;
   }
+  bookFilter.value = nextFilter();
 
   discardReview();
   setMood("happy", 2400);
@@ -339,9 +435,7 @@ function onReviewCancel() {
 }
 
 function onTargetCancel() {
-  const task = pending.value?.task;
   cleanupPending();
-  if (task) releaseTask(task);
   setMood("idle");
 }
 
@@ -357,8 +451,8 @@ function onFileDrop(file: File) {
   }
 }
 
-/** 点击菜单「截图」：先打开添加题目框，由框里的截图按钮触发真正截图 */
-function onScreenshot() {
+/** 点击菜单「录入」：先打开录入框，截图后识别，或直接手动填写 */
+function onRecord() {
   if (processing.value) {
     busyFeedback();
     return;
@@ -467,7 +561,7 @@ onBeforeUnmount(() => {
     @rect="petRect = $event"
     @open-panel="togglePanel"
     @subject="changeSubject"
-    @shoot="onScreenshot"
+    @record="onRecord"
   />
 
   <ChatPanel
@@ -482,6 +576,7 @@ onBeforeUnmount(() => {
     :anchor="petRect"
     :subject="bookSubject"
     :mistakes="bookMistakes"
+    :filter-request="bookFilter"
     @subject="bookSubject = $event"
     @close="closePanel"
   />
@@ -491,6 +586,7 @@ onBeforeUnmount(() => {
     :anchor="petRect"
     :subject="archiveSubject"
     :mistakes="allMistakes"
+    :filter-request="archiveFilter"
     @subject="archiveSubject = $event"
     @close="closePanel"
   />
@@ -502,6 +598,7 @@ onBeforeUnmount(() => {
     :mistakes="mistakes"
     :stats="stats"
     @close="closePanel"
+    @jump="onAnalysisJump"
   />
 
   <TargetPickerDialog
@@ -514,6 +611,7 @@ onBeforeUnmount(() => {
     @cancel="onTargetCancel"
     @capture="onDialogCapture"
     @confirm="onTargetConfirm"
+    @manual="onManualRecord"
   />
 
   <RecognitionReview
@@ -521,6 +619,7 @@ onBeforeUnmount(() => {
     :subject="review?.subject ?? ''"
     :chapter="review?.chapter ?? ''"
     :preview="review?.preview ?? null"
+    :mode="review?.mode ?? 'recognize'"
     :sample="review?.sample ?? null"
     @cancel="onReviewCancel"
     @confirm="onReviewConfirm"

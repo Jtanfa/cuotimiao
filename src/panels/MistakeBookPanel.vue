@@ -6,6 +6,7 @@ import MistakeSummary from "./MistakeSummary.vue";
 import MistakeDetail from "./MistakeDetail.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
 import SubjectPicker from "./SubjectPicker.vue";
+import TimeFilter from "./TimeFilter.vue";
 import {
   addChapter,
   chaptersOf,
@@ -15,17 +16,26 @@ import {
 } from "../data/store";
 import type { Mistake, Subject } from "../data/mock";
 import { formatMistakeDate } from "../data/time";
+import {
+  formatRangeBounds,
+  inDateRange,
+  type PanelFilterRequest,
+} from "../data/dateRange";
 
 const props = defineProps<{
   open: boolean;
   anchor: { x: number; y: number; w: number; h: number };
   subject: Subject;
   mistakes: Mistake[];
+  /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
+  filterRequest: PanelFilterRequest;
 }>();
 
 const emit = defineEmits<{ close: []; subject: [subject: Subject] }>();
 
 const chapterFilter = ref("全部");
+const rangeStart = ref("");
+const rangeEnd = ref("");
 const selected = ref<Mistake | null>(null);
 const addingChapter = ref(false);
 const newChapter = ref("");
@@ -33,26 +43,59 @@ const chapterError = ref("");
 
 const chapters = computed(() => chaptersOf(props.subject));
 
+/** 面板内按「录入时间」筛选 */
+const timeFiltered = computed(() =>
+  props.mistakes.filter((m) =>
+    inDateRange(m.createdAt, rangeStart.value, rangeEnd.value),
+  ),
+);
+
 const chapterOptions = computed(() =>
   chapters.value.map((name) => ({
     name,
-    count: props.mistakes.filter((m) => m.chapter === name).length,
+    count: timeFiltered.value.filter((m) => m.chapter === name).length,
   })),
 );
 
 const visibleMistakes = computed(() =>
   chapterFilter.value === "全部"
-    ? props.mistakes
-    : props.mistakes.filter((m) => m.chapter === chapterFilter.value),
+    ? timeFiltered.value
+    : timeFiltered.value.filter((m) => m.chapter === chapterFilter.value),
+);
+
+const rangeText = computed(() =>
+  formatRangeBounds(rangeStart.value, rangeEnd.value),
 );
 
 const subtitle = computed(() => {
   if (selected.value) {
     return `${selected.value.chapter} · ${selected.value.topic}`;
   }
-  return chapterFilter.value === "全部"
-    ? `共 ${props.mistakes.length} 道 · 按章节整理`
-    : `${chapterFilter.value} · ${visibleMistakes.value.length} 道`;
+  const scope =
+    chapterFilter.value === "全部"
+      ? `共 ${timeFiltered.value.length} 道`
+      : `${chapterFilter.value} · ${visibleMistakes.value.length} 道`;
+  return rangeText.value ? `${scope} · ${rangeText.value}` : `${scope} · 按章节整理`;
+});
+
+const emptyTitle = computed(() => {
+  if (props.mistakes.length === 0) return "这个科目还没有错题";
+  if (rangeText.value) {
+    return chapterFilter.value === "全部"
+      ? "这段时间还没有错题"
+      : `「${chapterFilter.value}」在这段时间还没有错题`;
+  }
+  return `「${chapterFilter.value}」还没有错题`;
+});
+
+const emptySub = computed(() => {
+  if (props.mistakes.length === 0) {
+    return "把题目图片拖到喵身上，就能录进来啦。";
+  }
+  if (rangeText.value) {
+    return "换个时间范围看看，或清空日期筛选。";
+  }
+  return "上传题目时选择这个章节，就会出现在这里。";
 });
 
 function openDetail(m: Mistake) {
@@ -78,7 +121,13 @@ function selectChapter(name: string) {
 }
 
 function chooseSubject(id: Subject) {
-  if (id !== props.subject) emit("subject", id);
+  if (id === props.subject) return;
+  // 页面内切换科目只重置章节，时间和桌宠脚下的学科都不受影响
+  chapterFilter.value = "全部";
+  selected.value = null;
+  addingChapter.value = false;
+  chapterError.value = "";
+  emit("subject", id);
 }
 
 /** 详情页的关闭按钮只退回列表，不收起整个面板 */
@@ -114,14 +163,17 @@ function submitChapter() {
 }
 
 watch(
-  () => props.subject,
+  () => props.filterRequest.nonce,
   () => {
-    chapterFilter.value = "全部";
+    const request = props.filterRequest;
+    chapterFilter.value = request.chapter || "全部";
+    rangeStart.value = request.range?.start ?? "";
+    rangeEnd.value = request.range?.end ?? "";
     selected.value = null;
     addingChapter.value = false;
     chapterError.value = "";
   },
-  { flush: "sync" },
+  { immediate: true },
 );
 
 watch(
@@ -172,7 +224,7 @@ watch(
           :class="{ on: chapterFilter === '全部' }"
           @click="selectChapter('全部')"
         >
-          全部 <em>{{ mistakes.length }}</em>
+          全部 <em>{{ timeFiltered.length }}</em>
         </button>
         <button
           v-for="c in chapterOptions"
@@ -188,6 +240,12 @@ watch(
           ＋ 章节
         </button>
       </div>
+
+      <TimeFilter
+        v-model:start="rangeStart"
+        v-model:end="rangeEnd"
+        basis-label="录入时间"
+      />
 
       <Transition name="chapter-form">
         <div v-if="addingChapter" class="chapter-form">
@@ -211,20 +269,8 @@ watch(
 
       <div v-if="visibleMistakes.length === 0" class="empty">
         <div class="empty-emoji">{{ mistakes.length === 0 ? "🍃" : "📂" }}</div>
-        <p class="empty-title">
-          {{
-            mistakes.length === 0
-              ? "这个科目还没有错题"
-              : `「${chapterFilter}」还没有错题`
-          }}
-        </p>
-        <p class="empty-sub">
-          {{
-            mistakes.length === 0
-              ? "把题目图片拖到喵身上，就能录进来啦。"
-              : "上传题目时选择这个章节，就会出现在这里。"
-          }}
-        </p>
+        <p class="empty-title">{{ emptyTitle }}</p>
+        <p class="empty-sub">{{ emptySub }}</p>
       </div>
 
       <div v-else class="list">

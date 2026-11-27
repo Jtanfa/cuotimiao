@@ -32,6 +32,7 @@ const emit = defineEmits<{
   cancel: [];
   capture: [];
   confirm: [target: { subject: string; chapter: string }];
+  manual: [target: { subject: string; chapter: string }];
 }>();
 
 const selectedSubject = ref("");
@@ -56,6 +57,9 @@ const chapterError = ref("");
 const chapterInput = ref<HTMLInputElement>();
 
 const chapters = computed(() => chaptersOf(selectedSubject.value));
+const hasTarget = computed(
+  () => !!selectedSubject.value && !!selectedChapter.value,
+);
 
 function focusLater(el: Ref<HTMLInputElement | undefined>) {
   void nextTick(() => {
@@ -181,6 +185,15 @@ function confirm() {
   });
 }
 
+/** 跳过识别，直接进入空白题目填写页 */
+function manual() {
+  if (!hasTarget.value) return;
+  emit("manual", {
+    subject: selectedSubject.value,
+    chapter: selectedChapter.value,
+  });
+}
+
 function cancel() {
   emit("cancel");
 }
@@ -240,8 +253,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
       >
         <div class="icon">🗂️</div>
         <div class="titles">
-          <div class="title">添加题目</div>
-          <div class="sub">截图或拖入图片后，选择科目和章节</div>
+          <div class="title">录入题目</div>
+          <div class="sub">截图后自动识别，也可以跳过后手动填写</div>
         </div>
         <button type="button" class="close" title="关闭" @click="cancel">
           ✕
@@ -273,6 +286,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
           >
             <span v-if="capturing" class="capture-spinner" />
             <span v-else class="capture-plus-sign">+</span>
+            <span class="capture-hint">
+              {{ capturing ? "正在打开截图…" : "点 + 截图识别" }}
+            </span>
           </button>
 
           <p v-if="captureError" class="capture-error">{{ captureError }}</p>
@@ -387,12 +403,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <button type="button" class="ghost" @click="cancel">取消</button>
             <button
               type="button"
+              class="manual"
+              :disabled="!hasTarget || capturing"
+              title="不识别，直接手动填写题目"
+              @click="manual"
+            >
+              手动录入
+            </button>
+            <button
+              type="button"
               class="primary"
               :disabled="
-                !preview ||
-                !selectedSubject ||
-                !selectedChapter ||
-                capturing
+                !preview || !selectedSubject || !selectedChapter || capturing
               "
               @click="confirm"
             >
@@ -595,6 +617,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   color: #4a6cf7;
 }
 
+.capture-hint {
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: #8b93a7;
+}
+
 .capture-spinner {
   width: 22px;
   height: 22px;
@@ -772,12 +800,30 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 }
 
 .ghost,
-.primary {
+.primary,
+.manual {
   padding: 7px 14px;
   border-radius: 10px;
   font-size: 12px;
   cursor: pointer;
   transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.manual {
+  padding: 7px 12px;
+  border: 1px solid rgba(74, 108, 247, 0.35);
+  background: rgba(74, 108, 247, 0.06);
+  color: #4a6cf7;
+  font-weight: 600;
+}
+
+.manual:hover:not(:disabled) {
+  background: rgba(74, 108, 247, 0.12);
+}
+
+.manual:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .ghost {
@@ -803,7 +849,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 }
 
 .primary:active:not(:disabled),
-.ghost:active {
+.ghost:active,
+.manual:active:not(:disabled) {
   transform: scale(0.97);
 }
 

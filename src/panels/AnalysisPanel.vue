@@ -22,7 +22,12 @@ const props = defineProps<{
   stats: SubjectStat;
 }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+  close: [];
+  jump: [
+    payload: { target: "book" | "archive"; chapter: string; today: boolean },
+  ];
+}>();
 
 const index = ref(0);
 const order = ref<number[]>([]);
@@ -45,38 +50,42 @@ const mastered = computed(
 );
 
 const viewStats = computed<SubjectStat>(() => {
-  if (chapterFilter.value === "全部") return props.stats;
-
   const list = filteredMistakes.value;
+  const isAll = chapterFilter.value === "全部";
   const subjectTotal = props.mistakes.length;
   const share = subjectTotal ? list.length / subjectTotal : 0;
   const today = nowLocalIso().slice(0, 10);
-  const todayNew = list.filter(
-    (m) => m.createdAt.slice(0, 10) === today,
-  ).length;
-  const mastered = list.filter((m) => m.understood).length;
+  const todayNew = list.filter((m) => m.createdAt.slice(0, 10) === today).length;
+  const total = list.length;
+  const masteredCount = list.filter((m) => m.understood).length;
   const withSummary = list.filter((m) => m.summary.length > 0).length;
-  const pending = list.length - withSummary;
-  const progressing = withSummary - mastered;
+  const pending = total - withSummary;
+  const progressing = withSummary - masteredCount;
+  const weekly = isAll
+    ? props.stats.weekly
+    : props.stats.weekly.map((v) => Math.round(v * share));
+  const weekReviewed = isAll
+    ? props.stats.weekReviewed
+    : Math.round(props.stats.weekReviewed * share);
 
   let note: string;
-  if (list.length === 0) {
-    note = `「${chapterFilter.value}」还没有错题，上传题目时选这个章节就会出现在这里。`;
+  if (total === 0) {
+    note = isAll
+      ? `「${props.subject}」还没有错题，录入第一道题后这里就会有统计啦。`
+      : `「${chapterFilter.value}」还没有错题，上传题目时选这个章节就会出现在这里。`;
   } else {
-    note = `「${chapterFilter.value}」共 ${list.length} 道：待巩固 ${pending}、在进步 ${progressing}、已掌握 ${mastered}。`;
+    const scope = isAll ? props.subject : chapterFilter.value;
+    note = `「${scope}」共 ${total} 道：待巩固 ${pending}、在进步 ${progressing}、已掌握 ${masteredCount}。`;
     if (pending > 0) note += "建议先补摘要，再来复习。";
     else if (progressing > 0) note += "优先复习还在进步的题。";
-    else note += "这个章节都掌握了，保持复习节奏就好。";
+    else note += "这些题都掌握了，保持复习节奏就好。";
   }
 
   return {
     todayNew,
-    total: list.length,
-    weekReviewed: Math.max(
-      list.length ? 1 : 0,
-      Math.round(props.stats.weekReviewed * share),
-    ),
-    weekly: props.stats.weekly.map((v) => Math.round(v * share)),
+    total,
+    weekReviewed,
+    weekly,
     note,
   };
 });
@@ -120,6 +129,15 @@ function reshuffle() {
   shuffle();
 }
 
+/** 点统计卡跳到错题本 / 归档，带上当前科目、章节和今日条件 */
+function jump(target: "book" | "archive", today: boolean) {
+  emit("jump", {
+    target,
+    chapter: chapterFilter.value,
+    today,
+  });
+}
+
 function onKeydown(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null;
   // 正在编辑摘要（输入框里用方向键移动光标）时不要切换卡片
@@ -154,8 +172,13 @@ watch(
 watch(
   () => props.open,
   (open) => {
-    if (open) window.addEventListener("keydown", onKeydown);
-    else window.removeEventListener("keydown", onKeydown);
+    if (open) {
+      // 每次从桌宠菜单进入都从「全部章节」开始
+      chapterFilter.value = "全部";
+      window.addEventListener("keydown", onKeydown);
+    } else {
+      window.removeEventListener("keydown", onKeydown);
+    }
   },
 );
 
@@ -184,26 +207,41 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       </label>
     </template>
 
-    <!-- 数字概览 -->
+    <!-- 数字概览：点击后可跳到对应的错题列表 -->
     <div class="stats">
-      <div class="stat today">
+      <button
+        type="button"
+        class="stat today"
+        title="查看今天录入的错题"
+        @click="jump('book', true)"
+      >
         <span class="stat-label">今日新增</span>
         <div class="stat-value">
           <b>{{ viewStats.todayNew }}</b><em>道</em>
         </div>
-      </div>
-      <div class="stat total">
+      </button>
+      <button
+        type="button"
+        class="stat total"
+        title="查看这个科目 / 章节的全部错题"
+        @click="jump('book', false)"
+      >
         <span class="stat-label">历史问题数</span>
         <div class="stat-value">
           <b>{{ viewStats.total }}</b><em>道</em>
         </div>
-      </div>
-      <div class="stat week">
+      </button>
+      <button
+        type="button"
+        class="stat week"
+        title="查看这个科目 / 章节的已掌握归档"
+        @click="jump('archive', false)"
+      >
         <span class="stat-label">已掌握</span>
         <div class="stat-value">
           <b>{{ mastered }}</b><em>道</em>
         </div>
-      </div>
+      </button>
     </div>
 
     <!-- 周报 -->
@@ -351,11 +389,52 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 }
 
 .stat {
+  position: relative;
+  display: block;
+  width: 100%;
   padding: 10px 11px;
   border-radius: 13px;
   background: #fff;
   border: 1px solid rgba(43, 50, 66, 0.07);
   box-shadow: 0 2px 8px rgba(23, 32, 52, 0.04);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.stat::after {
+  content: "›";
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  font-size: 13px;
+  color: #c3c9d4;
+  transition: color 0.16s ease, transform 0.16s ease;
+}
+
+.stat:hover {
+  border-color: rgba(74, 108, 247, 0.24);
+  box-shadow: 0 6px 16px rgba(23, 32, 52, 0.09);
+  transform: translateY(-1px);
+}
+
+.stat:hover::after {
+  color: #4a6cf7;
+  transform: translateX(1px);
+}
+
+.stat:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.stat:focus-visible {
+  outline: 2px solid rgba(74, 108, 247, 0.5);
+  outline-offset: 2px;
 }
 
 .stat-label {

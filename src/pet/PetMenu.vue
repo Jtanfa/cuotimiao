@@ -13,7 +13,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [panel: Exclude<PanelName, null>];
   subject: [subject: Subject];
-  shoot: [];
+  record: [];
 }>();
 
 const pickerOpen = ref(false);
@@ -212,11 +212,11 @@ onBeforeUnmount(() =>
       type="button"
       class="item"
       :class="{ locked: processing }"
-      :title="processing ? '正在处理上一道题' : '截图识别'"
-      @click="emit('shoot')"
+      :title="processing ? '正在处理上一道题' : '录入题目'"
+      @click="emit('record')"
     >
-      <span class="ico">{{ processing ? "⏳" : "📷" }}</span>
-      {{ processing ? "处理中" : "截图" }}
+      <span class="ico">{{ processing ? "⏳" : "✏️" }}</span>
+      {{ processing ? "处理中" : "录入" }}
     </button>
 
 

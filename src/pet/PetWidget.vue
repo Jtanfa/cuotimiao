@@ -22,7 +22,7 @@ const emit = defineEmits<{
   rect: [rect: { x: number; y: number; w: number; h: number }];
   openPanel: [panel: Exclude<PanelName, null>];
   subject: [subject: Subject];
-  shoot: [];
+  record: [];
 }>();
 
 const WIDTH = 288;
@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
           :processing="processing"
           @open="emit('openPanel', $event)"
           @subject="emit('subject', $event)"
-          @shoot="emit('shoot')"
+          @record="emit('record')"
         />
       </div>
     </Transition>

@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { RecognitionResult } from "../data/recognition";
-import { optionKey, optionLetter } from "../data/question";
+import { optionKey, optionLetter, type QuestionType } from "../data/question";
 
-const props = defineProps<{
-  open: boolean;
-  subject: string;
-  chapter: string;
-  preview: string | null;
-  sample: RecognitionResult | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    subject: string;
+    chapter: string;
+    preview: string | null;
+    sample: RecognitionResult | null;
+    /** 手动录入时不显示识别相关文案，并可切换题型 */
+    mode?: "recognize" | "manual";
+  }>(),
+  { mode: "recognize" },
+);
 
 const emit = defineEmits<{
   cancel: [];
@@ -28,6 +33,7 @@ const form = reactive<RecognitionResult>({
 const card = ref<HTMLElement>();
 
 const isChoice = computed(() => form.type === "choice");
+const manual = computed(() => props.mode === "manual");
 const validOptions = computed(
   () =>
     form.options.length >= 2 &&
@@ -64,6 +70,19 @@ function pickAnswer(kind: "mine" | "correct", index: number) {
   const key = optionLetter(index);
   if (kind === "mine") form.myAnswer = key;
   else form.correctAnswer = key;
+}
+
+/** 手动录入时可在简答题 / 选择题之间切换 */
+function switchType(next: QuestionType) {
+  if (form.type === next) return;
+  form.type = next;
+  if (next === "choice") {
+    if (form.options.length < 2) form.options = ["", "", "", ""];
+    form.myAnswer = "";
+    form.correctAnswer = "";
+  } else {
+    form.options = [];
+  }
 }
 
 function confirm() {
@@ -127,8 +146,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
         <header class="head">
           <div class="icon">✅</div>
           <div class="titles">
-            <div class="title">确认题目信息</div>
-            <div class="sub">检查识别出的题干和答案，修改后再加入错题本</div>
+            <div class="title">
+              {{ manual ? "手动录入题目" : "确认题目信息" }}
+            </div>
+            <div class="sub">
+              {{
+                manual
+                  ? "填写题干、答案和知识点，确定后加入错题本"
+                  : "检查识别出的题干和答案，修改后再加入错题本"
+              }}
+            </div>
           </div>
           <button type="button" class="close" title="关闭" @click="cancel">
             ✕
@@ -150,11 +177,32 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
               </div>
               <p class="meta-note">
                 {{
-                  isChoice
-                    ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案。"
-                    : "当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。"
+                  manual
+                    ? "手动录入不会经过识别，填好内容点「确定」就会加入错题本。"
+                    : isChoice
+                      ? "已根据识别内容自动拆分出选项，点字母标记你的选择和正确答案。"
+                      : "当前为演示识别结果，可以直接修改。点「确定」后才会写入错题本。"
                 }}
               </p>
+
+              <div v-if="manual" class="type-switch">
+                <button
+                  type="button"
+                  class="type-option"
+                  :class="{ on: !isChoice }"
+                  @click="switchType('short')"
+                >
+                  简答题
+                </button>
+                <button
+                  type="button"
+                  class="type-option"
+                  :class="{ on: isChoice }"
+                  @click="switchType('choice')"
+                >
+                  选择题
+                </button>
+              </div>
             </div>
           </div>
 
@@ -163,7 +211,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
             <textarea
               v-model="form.stem"
               :rows="isChoice ? 3 : 4"
-              placeholder="识别到的题目内容"
+              :placeholder="manual ? '手动输入题目内容' : '识别到的题目内容'"
             />
           </label>
 
@@ -228,7 +276,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 v-model="form.myAnswer"
                 class="wrong-input"
                 rows="3"
-                placeholder="识别到的我的答案"
+                :placeholder="manual ? '填写你的答案' : '识别到的我的答案'"
               />
             </label>
 
@@ -238,7 +286,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
                 v-model="form.correctAnswer"
                 class="right-input"
                 rows="3"
-                placeholder="识别到的正确答案"
+                :placeholder="manual ? '填写正确答案' : '识别到的正确答案'"
               />
             </label>
           </template>
@@ -255,7 +303,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
         </div>
 
         <footer class="foot">
-          <span class="foot-note">取消后这道题不会入库</span>
+          <span class="foot-note">
+            {{ manual ? "手动录入的题目会保存到错题本" : "取消后这道题不会入库" }}
+          </span>
           <div class="actions">
             <button type="button" class="ghost" @click="cancel">取消</button>
             <button
@@ -457,6 +507,37 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   font-size: 10.5px;
   line-height: 1.6;
   color: #8b93a7;
+}
+
+.type-switch {
+  display: inline-flex;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(43, 50, 66, 0.05);
+}
+
+.type-option {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 10.5px;
+  color: #6b7387;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.type-option:hover {
+  color: #2b3242;
+}
+
+.type-option.on {
+  background: #fff;
+  color: #4a6cf7;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(23, 32, 52, 0.12);
 }
 
 .field {
