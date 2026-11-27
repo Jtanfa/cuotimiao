@@ -172,12 +172,12 @@ onBeforeUnmount(() =>
     <button
       type="button"
       class="item"
-      :class="{ active: activePanel === 'book' }"
-      title="错题本"
-      @click="emit('open', 'book')"
+      :class="{ locked: processing }"
+      :title="processing ? '正在处理上一道题' : '录入题目'"
+      @click="emit('record')"
     >
-      <span class="ico">📒</span>
-      错题本
+      <span class="ico">{{ processing ? "⏳" : "✏️" }}</span>
+      {{ processing ? "处理中" : "录入" }}
     </button>
 
     <div class="divider" />
@@ -198,12 +198,12 @@ onBeforeUnmount(() =>
     <button
       type="button"
       class="item"
-      :class="{ active: activePanel === 'analysis' }"
-      title="数据分析"
-      @click="emit('open', 'analysis')"
+      :class="{ active: activePanel === 'book' }"
+      title="错题本"
+      @click="emit('open', 'book')"
     >
-      <span class="ico">📊</span>
-      数据分析
+      <span class="ico">📒</span>
+      错题本
     </button>
 
     <div class="divider" />
@@ -211,12 +211,12 @@ onBeforeUnmount(() =>
     <button
       type="button"
       class="item"
-      :class="{ locked: processing }"
-      :title="processing ? '正在处理上一道题' : '录入题目'"
-      @click="emit('record')"
+      :class="{ active: activePanel === 'analysis' }"
+      title="数据分析"
+      @click="emit('open', 'analysis')"
     >
-      <span class="ico">{{ processing ? "⏳" : "✏️" }}</span>
-      {{ processing ? "处理中" : "录入" }}
+      <span class="ico">📊</span>
+      数据分析
     </button>
 
 

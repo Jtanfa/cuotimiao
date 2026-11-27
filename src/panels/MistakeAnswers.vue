@@ -27,7 +27,7 @@ const myKeys = computed(() =>
 const correctKeys = computed(() =>
   optionKeys(props.mistake.correctAnswer, options.value),
 );
-/** 有一边是多选时，用蓝 / 红 / 绿区分选对、选错和未选中的正确项 */
+/** 有一边是多选时，用蓝 / 红 / 绿区分选中的正确项、选错项和未选中的正确项 */
 const multi = computed(
   () => myKeys.value.length > 1 || correctKeys.value.length > 1,
 );
@@ -49,7 +49,7 @@ const isBothSingle = (index: number) =>
 <template>
   <div v-if="isChoice" class="options" :class="{ compact, multi }">
     <div v-if="multi && !compact" class="legend">
-      <span class="legend-item"><i class="dot overlap-dot" />选对</span>
+      <span class="legend-item"><i class="dot overlap-dot" />选择正确</span>
       <span class="legend-item"><i class="dot mine-dot" />选错</span>
       <span class="legend-item"><i class="dot correct-dot" />正确答案</span>
     </div>
@@ -65,7 +65,7 @@ const isBothSingle = (index: number) =>
     >
       <span class="option-key">{{ keyOf(i) }}</span>
       <span class="option-text">{{ option }}</span>
-      <span v-if="isOverlap(i)" class="option-tag overlap-tag">选对</span>
+      <span v-if="isOverlap(i)" class="option-tag overlap-tag">选择正确</span>
       <template v-else>
         <span v-if="isMine(i)" class="option-tag mine-tag">我的选择</span>
         <span v-if="isCorrect(i)" class="option-tag correct-tag">
