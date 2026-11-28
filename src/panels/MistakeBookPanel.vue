@@ -394,7 +394,7 @@ watch(
           </div>
 
           <div v-if="confirmingDeleteId === m.id" class="delete-confirm" @click.stop>
-            <span>删除「{{ m.topic }}」？删除后不会出现在错题本和归档里。</span>
+            <span>确认删除这道题吗？</span>
             <button type="button" class="mini danger" @click.stop="confirmDelete(m)">
               删除
             </button>

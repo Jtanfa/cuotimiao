@@ -216,3 +216,107 @@ def test_resume_without_pending_action(api):
     )
     assert response.status_code == 409
     assert response.json()["code"] == 15006
+
+
+@pytest.mark.parametrize("missing", ["subjectName", "chapterName"])
+def test_create_mistake_requires_subject_and_chapter(api, monkeypatch, missing):
+    settings = Settings(
+        chat_provider="deepseek",
+        deepseek_api_key="test-key",
+        chat_checkpoint_path=os.environ["CHAT_CHECKPOINT_PATH"],
+    )
+    monkeypatch.setattr(chat_service, "get_settings", lambda: settings)
+
+    draft = {key: value for key, value in CREATE_DRAFT.items() if key != missing}
+    label = "科目" if missing == "subjectName" else "章节"
+
+    def completion(_settings, messages, tools):
+        has_tool_result = any(item.get("role") == "tool" for item in messages)
+        if tools and not has_tool_result:
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"call_missing_{missing}",
+                        "type": "function",
+                        "function": {
+                            "name": "create_mistake",
+                            "arguments": json.dumps(draft, ensure_ascii=False),
+                        },
+                    }
+                ],
+            }
+        return {"content": f"请先告诉我这道题要录到哪个{label}。", "tool_calls": []}
+
+    monkeypatch.setattr(chat_service, "_chat_completion", completion)
+
+    math = _math_subject(api)
+    before = _math_total(api, math["id"])
+    session = data_of(api.post("/api/v1/chat/sessions", json={"subjectId": math["id"]}))
+    sent = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/messages",
+            json={"text": "帮我录一道题", "subjectId": math["id"]},
+        )
+    )
+    assert sent["assistantMessage"]["pendingAction"] is None
+    assert label in sent["assistantMessage"]["text"]
+    assert sent["assistantMessage"]["tools"][0]["name"] == "create_mistake"
+    assert _math_total(api, math["id"]) == before
+
+
+def test_resume_can_change_subject_and_chapter(api, fake_agent):
+    math = _math_subject(api)
+    before = _math_total(api, math["id"])
+    session = data_of(api.post("/api/v1/chat/sessions", json={"subjectId": math["id"]}))
+
+    sent = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/messages",
+            json={"text": "帮我录入一道导数题", "subjectId": math["id"]},
+        )
+    )
+    assert sent["assistantMessage"]["pendingAction"]["status"] == "pending"
+
+    resumed = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/resume",
+            json={
+                "approved": True,
+                "draft": {"subjectName": "数学", "chapterName": "极限"},
+            },
+        )
+    )
+    card = resumed["assistantMessage"]["cards"][0]
+    assert card["subjectId"] == math["id"]
+    assert card["chapter"] == "极限"
+    assert _math_total(api, math["id"]) == before + 1
+
+    detail = data_of(api.get(f"/api/v1/mistakes/{card['id']}"))
+    assert detail["chapter"] == "极限"
+
+
+def test_resume_writes_exactly_the_confirmed_chapter(api, fake_agent):
+    """确认卡片里填的新章节不能被模糊匹配成已有章节。"""
+    math = _math_subject(api)
+    session = data_of(api.post("/api/v1/chat/sessions", json={"subjectId": math["id"]}))
+    data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/messages",
+            json={"text": "帮我录入一道导数题", "subjectId": math["id"]},
+        )
+    )
+    resumed = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/resume",
+            json={
+                "approved": True,
+                "draft": {"subjectName": "数学", "chapterName": "极限练习"},
+            },
+        )
+    )
+    card = resumed["assistantMessage"]["cards"][0]
+    assert card["chapter"] == "极限练习"
+
+    detail = data_of(api.get(f"/api/v1/mistakes/{card['id']}"))
+    assert detail["chapter"] == "极限练习"

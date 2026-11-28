@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   useChatSessions,
   type ChatConversation,
+  type ChatMessage,
 } from "./useChatSessions";
 import { renderMarkdown } from "./markdown";
 import { useAnchoredPanel } from "../ui/useAnchoredPanel";
 import type { PetMood } from "../pet/lines";
 import type { ChatMistakeCardDto } from "../api";
+import { chaptersOf, subjectStore } from "../data/store";
 
 const props = defineProps<{
   open: boolean;
@@ -140,11 +142,110 @@ function openMistake(card: ChatMistakeCardDto) {
   emit("detail", card);
 }
 
-function confirmPending(approved: boolean) {
+/** 确认卡片里让用户补全 / 修改科目和章节，避免录进错误科目 */
+interface PendingPick {
+  subjectId: number;
+  chapterName: string;
+  creating: boolean;
+  newChapter: string;
+  error: string;
+}
+
+const pendingPicks = reactive<Record<number, PendingPick>>({});
+
+function makePick(m: ChatMessage): PendingPick {
+  const draft = m.pendingAction!.draft;
+  return {
+    subjectId: draft.subjectId ?? props.subject,
+    chapterName: draft.chapter,
+    creating: draft.createChapter,
+    newChapter: draft.createChapter ? draft.chapter : "",
+    error: "",
+  };
+}
+
+function syncPicks(list: ChatMessage[]) {
+  for (const item of list) {
+    if (item.pendingAction?.status !== "pending") continue;
+    if (!pendingPicks[item.id]) pendingPicks[item.id] = makePick(item);
+  }
+}
+
+watch(messages, syncPicks, { deep: true, immediate: true });
+
+function pickFor(m: ChatMessage): PendingPick {
+  const existing = pendingPicks[m.id];
+  if (existing) return existing;
+  const pick = makePick(m);
+  pendingPicks[m.id] = pick;
+  return pick;
+}
+
+function pickChapterName(m: ChatMessage) {
+  const pick = pickFor(m);
+  return (pick.creating ? pick.newChapter : pick.chapterName).trim();
+}
+
+/** 切换科目后章节列表会变，默认落到该科目的第一个章节 */
+function onPickSubject(m: ChatMessage) {
+  const pick = pickFor(m);
+  const chapters = chaptersOf(pick.subjectId);
+  pick.chapterName = chapters[0]?.name ?? "";
+  pick.creating = chapters.length === 0;
+  pick.newChapter = "";
+  pick.error = "";
+}
+
+function startNewChapter(m: ChatMessage) {
+  const pick = pickFor(m);
+  pick.creating = true;
+  pick.newChapter = "";
+  pick.chapterName = "";
+  pick.error = "";
+}
+
+function backToExistingChapter(m: ChatMessage) {
+  const pick = pickFor(m);
+  const chapters = chaptersOf(pick.subjectId);
+  pick.creating = chapters.length === 0;
+  pick.chapterName = chapters[0]?.name ?? "";
+  pick.newChapter = "";
+  pick.error = "";
+}
+
+function creatingChapter(m: ChatMessage) {
+  const name = pickChapterName(m);
+  if (!name) return false;
+  return !chaptersOf(pickFor(m).subjectId).some((item) => item.name === name);
+}
+
+function confirmPending(m: ChatMessage, approved: boolean) {
   if (streaming.value) return;
-  void resume(approved).then(() => {
+  const done = () => {
     if (!drawerOpen.value) void nextTick(scrollToBottom);
-  });
+  };
+  if (!approved) {
+    void resume(false).then(done);
+    return;
+  }
+  const pick = pickFor(m);
+  const subject = subjectStore.list.find((item) => item.id === pick.subjectId);
+  if (!subject) {
+    pick.error = "请先选择科目";
+    return;
+  }
+  const chapterName = pickChapterName(m);
+  if (!chapterName) {
+    pick.error = pick.creating ? "请填写新章节名称" : "请先选择章节";
+    return;
+  }
+  if (chapterName.length > 12) {
+    pick.error = "章节名称最多 12 个字";
+    return;
+  }
+  pick.error = "";
+  // 总是把确认过的科目 / 章节回传给后端，确保写入的位置就是用户看到的位置
+  void resume(true, { subjectName: subject.name, chapterName }).then(done);
 }
 
 function pendingLabel(status: "pending" | "approved" | "canceled") {
@@ -401,7 +502,79 @@ onBeforeUnmount(() => {
                   {{ pendingLabel(m.pendingAction.status) }}
                 </span>
               </div>
-              <div class="pending-tags">
+              <div
+                v-if="m.pendingAction.status === 'pending'"
+                class="pending-scope"
+              >
+                <div class="pending-field">
+                  <span>科目</span>
+                  <select
+                    v-model.number="pickFor(m).subjectId"
+                    :disabled="streaming"
+                    @change="onPickSubject(m)"
+                  >
+                    <option
+                      v-for="subject in subjectStore.list"
+                      :key="`pick-${m.id}-${subject.id}`"
+                      :value="subject.id"
+                    >
+                      {{ subject.name }}
+                    </option>
+                  </select>
+                </div>
+                <div class="pending-field">
+                  <span>章节</span>
+                  <template v-if="pickFor(m).creating">
+                    <input
+                      v-model="pickFor(m).newChapter"
+                      maxlength="12"
+                      placeholder="新章节名称"
+                      :disabled="streaming"
+                    />
+                    <button
+                      type="button"
+                      class="pick-mini"
+                      @click="backToExistingChapter(m)"
+                    >
+                      选已有
+                    </button>
+                  </template>
+                  <template v-else>
+                    <select
+                      v-model="pickFor(m).chapterName"
+                      :disabled="streaming"
+                    >
+                      <option value="" disabled>请选择章节</option>
+                      <option
+                        v-for="chapter in chaptersOf(pickFor(m).subjectId)"
+                        :key="`pick-chapter-${m.id}-${chapter.id}`"
+                        :value="chapter.name"
+                      >
+                        {{ chapter.name }}
+                      </option>
+                    </select>
+                    <button
+                      type="button"
+                      class="pick-mini"
+                      @click="startNewChapter(m)"
+                    >
+                      ＋ 新建
+                    </button>
+                  </template>
+                </div>
+                <p v-if="pickFor(m).error" class="pick-error">
+                  {{ pickFor(m).error }}
+                </p>
+                <div class="pending-tags">
+                  <span class="chat-card-topic">
+                    {{ m.pendingAction.draft.topic }}
+                  </span>
+                </div>
+              </div>
+              <div v-else class="pending-tags">
+                <span class="chat-card-chapter">
+                  {{ m.pendingAction.draft.subject }}
+                </span>
                 <span class="chat-card-chapter">
                   {{ m.pendingAction.draft.chapter }}
                 </span>
@@ -441,10 +614,12 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <p
-                v-if="m.pendingAction.draft.createChapter"
+                v-if="
+                  m.pendingAction.status === 'pending' && creatingChapter(m)
+                "
                 class="pending-hint"
               >
-                章节「{{ m.pendingAction.draft.chapter }}」还不存在，确认后会自动创建
+                章节「{{ pickChapterName(m) }}」还不存在，确认后会自动创建
               </p>
               <div
                 v-if="m.pendingAction.status === 'pending'"
@@ -454,7 +629,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="pending-cancel"
                   :disabled="streaming"
-                  @click="confirmPending(false)"
+                  @click="confirmPending(m, false)"
                 >
                   取消
                 </button>
@@ -462,7 +637,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="pending-ok"
                   :disabled="streaming"
-                  @click="confirmPending(true)"
+                  @click="confirmPending(m, true)"
                 >
                   确认录入
                 </button>
@@ -1192,6 +1367,65 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+
+/* 确认卡片里的科目 / 章节补全 */
+.pending-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.pending-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pending-field > span {
+  flex: none;
+  width: 26px;
+  font-size: 10px;
+  color: #8b93a7;
+}
+
+.pending-field select,
+.pending-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid rgba(43, 50, 66, 0.14);
+  border-radius: 7px;
+  background: #fff;
+  font-size: 11.5px;
+  color: #3c4459;
+}
+
+.pending-field select:disabled,
+.pending-field input:disabled {
+  opacity: 0.6;
+}
+
+.pick-mini {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid rgba(74, 108, 247, 0.28);
+  border-radius: 7px;
+  background: rgba(74, 108, 247, 0.08);
+  font-size: 10.5px;
+  color: #4a6cf7;
+  cursor: pointer;
+}
+
+.pick-mini:hover {
+  background: rgba(74, 108, 247, 0.14);
+}
+
+.pick-error {
+  margin: 0;
+  font-size: 10.5px;
+  color: #d95454;
 }
 
 .pending-stem {

@@ -58,9 +58,11 @@ SYSTEM_PROMPT = (
     "如果工具没有查到数据，就如实说明，并建议用户先录入错题。\n"
     "当用户想录入错题时，先通过对话补齐科目、章节、题干、我的答案、正确答案；"
     "选择题还要选项，综合题还要每个小问的题干、答案和解析。信息不全就先追问，不要猜。"
-    "错题的特点就是我的答案和正确答案不一致，这是正常的，不要因为两个答案不同就停下来追问，"
-    "也不要让用户在聊天里再确认一次；信息齐全后直接调用 create_mistake，系统会弹出确认卡片，"
-    "只有用户确认后才会真正写入。"
+    "科目和章节尤其不能猜：用户没有明确说科目或章节时，必须先问清楚再录入，"
+    "不要默认使用用户当前选中的科目。"
+    "整理好后要在回复里把科目和章节一起复述给用户，再调用 create_mistake，"
+    "系统会弹出确认卡片，只有用户确认后才会真正写入。"
+    "错题的特点就是我的答案和正确答案不一致，这是正常的，不要因为两个答案不同就停下来追问。"
     "用户明确给出题型时按用户的题型录入；简答题答案即使是字母也按原文保存，不要擅自改成选择题。"
     "工具返回 status=created 时，说明用户已经确认并录入成功，直接告诉用户结果，不要再要求确认。"
     "不要输出工具调用的原始 JSON，也不要说“根据工具返回”这类话。"
@@ -161,6 +163,8 @@ CHAT_TOOLS: list[dict[str, Any]] = [
             "description": (
                 "把一道错题录入错题本。只有在题干、我的答案、正确答案都明确后才调用；"
                 "选择题还需要选项和字母答案，综合题需要每个小问的题干、答案和解析。"
+                "调用前必须先在对话里向用户复述并确认科目和章节，subjectName 和 chapterName 都要明确传入，"
+                "不能省略、不能猜。"
                 "调用后系统会先把整理结果交给用户确认，用户确认后才真正写入。"
             ),
             "parameters": {
@@ -169,11 +173,11 @@ CHAT_TOOLS: list[dict[str, Any]] = [
                 "properties": {
                     "subjectName": {
                         "type": "string",
-                        "description": "科目名称。不传则使用用户当前选中的科目。",
+                        "description": "科目名称，必填。必须来自用户明确说明或已确认。",
                     },
                     "chapterName": {
                         "type": "string",
-                        "description": "章节名称。不存在时会先请用户确认，确认后自动创建。",
+                        "description": "章节名称，必填。必须来自用户明确说明或已确认；不存在时确认后会自动创建。",
                     },
                     "topic": {
                         "type": "string",
@@ -221,7 +225,7 @@ CHAT_TOOLS: list[dict[str, Any]] = [
                         },
                     },
                 },
-                "required": ["stem", "type"],
+                "required": ["subjectName", "chapterName", "stem", "type"],
             },
         },
     },
@@ -398,7 +402,12 @@ def _resolve_subject(db: Session, name: str | None) -> Subject | None:
     return None
 
 
-def _resolve_chapter(db: Session, subject: Subject | None, name: str | None) -> Chapter | None:
+def _resolve_chapter(
+    db: Session,
+    subject: Subject | None,
+    name: str | None,
+    fuzzy: bool = True,
+) -> Chapter | None:
     name = (name or "").strip()
     if not name or not subject:
         return None
@@ -413,6 +422,8 @@ def _resolve_chapter(db: Session, subject: Subject | None, name: str | None) -> 
     for chapter in chapters:
         if chapter.name == name:
             return chapter
+    if not fuzzy:
+        return None
     for chapter in chapters:
         if name in chapter.name or chapter.name in name:
             return chapter
@@ -870,11 +881,15 @@ def _cards_from_tool(name: str, result: Any) -> list[dict[str, Any]]:
 
 
 def _prepare_create_mistake(
-    db: Session, session: ChatSession, args: dict[str, Any]
+    db: Session,
+    session: ChatSession,
+    args: dict[str, Any],
+    strict_chapter: bool = False,
 ) -> PreparedCreate:
-    """校验模型整理的题目；信息不全时返回可读的错误，让模型继续追问。"""
-    subject = _resolve_subject(db, args.get("subjectName")) or _default_subject(db, session)
+    """校验模型整理的题目；科目和章节必须明确，信息不全时让模型继续追问。"""
+    subject_name = str(args.get("subjectName") or "").strip()
     chapter_name = str(args.get("chapterName") or "").strip()
+    subject: Subject | None = None
 
     def fail(message: str) -> PreparedCreate:
         return PreparedCreate(
@@ -886,34 +901,35 @@ def _prepare_create_mistake(
             error=message,
         )
 
+    # 科目和章节必须由模型从对话里明确拿到，不能默认用当前科目，
+    # 否则用户聊的是别的科目时容易录错地方。
+    if not subject_name:
+        return fail("请先和用户确认要录入哪个科目，确认后再录入。")
+    subject = _resolve_subject(db, subject_name)
     if not subject:
-        return fail("没有找到科目，请先告诉我要录入哪个科目。")
+        return fail(f"没有找到科目「{subject_name}」，请先和用户确认科目名称。")
 
-    chapter = _resolve_chapter(db, subject, chapter_name) if chapter_name else None
+    chapters = db.scalars(
+        select(Chapter)
+        .where(
+            Chapter.subject_id == subject.id,
+            Chapter.is_deleted.is_(False),
+        )
+        .order_by(Chapter.sort_order, Chapter.id)
+    ).all()
+    if not chapter_name:
+        if chapters:
+            names = "、".join(item.name for item in chapters[:8])
+            return fail(f"请先和用户确认「{subject.name}」的章节，已有：{names}。")
+        return fail(f"「{subject.name}」还没有章节，请先和用户确认章节名称。")
+
+    chapter = _resolve_chapter(db, subject, chapter_name, fuzzy=not strict_chapter)
     create_chapter = False
     if not chapter:
-        if chapter_name:
-            if len(chapter_name) > 12:
-                return fail("章节名称最多 12 个字，请换一个短一点的章节名。")
-            create_chapter = True
-        else:
-            chapters = db.scalars(
-                select(Chapter)
-                .where(
-                    Chapter.subject_id == subject.id,
-                    Chapter.is_deleted.is_(False),
-                )
-                .order_by(Chapter.sort_order, Chapter.id)
-            ).all()
-            if len(chapters) == 1:
-                chapter = chapters[0]
-                chapter_name = chapter.name
-            elif chapters:
-                names = "、".join(item.name for item in chapters[:8])
-                return fail(f"请先确认章节：「{subject.name}」下有 {names}。")
-            else:
-                return fail(f"「{subject.name}」还没有章节，请先给章节起个名字。")
-    if chapter:
+        if len(chapter_name) > 12:
+            return fail("章节名称最多 12 个字，请换一个短一点的章节名。")
+        create_chapter = True
+    else:
         chapter_name = chapter.name
 
     stem = str(args.get("stem") or "").strip()
@@ -1037,7 +1053,10 @@ def _commit_create_mistake(
             if key in override and override[key] is not None:
                 args[key] = override[key]
 
-    prepared = _prepare_create_mistake(db, session, args)
+    strict_chapter = isinstance(override, dict) and bool(
+        str(override.get("chapterName") or "").strip()
+    )
+    prepared = _prepare_create_mistake(db, session, args, strict_chapter=strict_chapter)
 
     def failed(message: str) -> tuple[Any, ChatToolTraceOut, list[dict[str, Any]]]:
         return (

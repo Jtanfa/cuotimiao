@@ -326,6 +326,8 @@ POST /api/v1/chat/sessions/{id}/resume
 ```
 
 - `approved=true` 才真正创建错题；`approved=false` 只结束这次录入。
+- 科目和章节必须由 Agent 从对话里明确拿到；缺任意一项时工具只返回错误，不会默认使用当前科目。
+- 前端确认卡片可以补全 / 修改科目和章节，确认时通过 `draft` 回传 `subjectName`、`chapterName`，后端按用户看到的内容严格写入（新章节名不会被模糊匹配到已有章节）。
 - 可以在 `draft` 里传修改后的字段，后端会重新校验。
 - 会话重新加载时，历史消息的 `pendingAction.status` 会变成 `approved` 或 `canceled`。
 - 检查点保存在 `CHAT_CHECKPOINT_PATH`（默认 `data/chat_checkpoints.sqlite`），服务重启后仍能继续确认。
