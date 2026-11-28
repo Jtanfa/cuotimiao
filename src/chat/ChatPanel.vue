@@ -22,7 +22,12 @@ const emit = defineEmits<{
   close: [];
   mood: [mood: PetMood];
   detail: [card: ChatMistakeCardDto];
-  pasteImage: [file: File];
+  recognizeImage: [
+    payload: {
+      file: File;
+      rect: { x: number; y: number; w: number; h: number } | null;
+    },
+  ];
 }>();
 
 const {
@@ -133,8 +138,10 @@ function submit() {
   });
 }
 
-/** 粘贴进来的图片先问一句，用户点「是」才去识别 */
-const pastedImage = ref<{ file: File; url: string } | null>(null);
+/** 拖入或粘贴进来的图片先问一句，用户点「是」才去识别 */
+const pendingImage = ref<{ file: File; url: string } | null>(null);
+const dragDepth = ref(0);
+const shell = ref<HTMLElement>();
 
 function clipboardImage(event: ClipboardEvent): File | null {
   const data = event.clipboardData;
@@ -150,29 +157,60 @@ function clipboardImage(event: ClipboardEvent): File | null {
   return null;
 }
 
-function clearPastedImage() {
-  if (pastedImage.value?.url) URL.revokeObjectURL(pastedImage.value.url);
-  pastedImage.value = null;
+function clearPendingImage() {
+  if (pendingImage.value?.url) URL.revokeObjectURL(pendingImage.value.url);
+  pendingImage.value = null;
+}
+
+function acceptImage(file: File | null | undefined) {
+  if (!file || !file.type.startsWith("image/")) return;
+  clearPendingImage();
+  pendingImage.value = { file, url: URL.createObjectURL(file) };
 }
 
 function onPaste(event: ClipboardEvent) {
   const file = clipboardImage(event);
   if (!file) return;
   event.preventDefault();
-  clearPastedImage();
-  pastedImage.value = { file, url: URL.createObjectURL(file) };
+  acceptImage(file);
 }
 
-function dismissPastedImage() {
-  clearPastedImage();
+function onDragEnter(event: DragEvent) {
+  event.preventDefault();
+  dragDepth.value += 1;
 }
 
-function confirmPastedImage() {
-  const current = pastedImage.value;
+function onDragOver(event: DragEvent) {
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+}
+
+function onDragLeave() {
+  dragDepth.value = Math.max(0, dragDepth.value - 1);
+}
+
+function onDropImage(event: DragEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+  dragDepth.value = 0;
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  acceptImage(files.find((file) => file.type.startsWith("image/")));
+}
+
+function dismissPendingImage() {
+  clearPendingImage();
+}
+
+function confirmPendingImage() {
+  const current = pendingImage.value;
   if (!current) return;
   const file = current.file;
-  clearPastedImage();
-  emit("pasteImage", file);
+  const box = shell.value?.getBoundingClientRect();
+  const rect = box
+    ? { x: box.x, y: box.y, w: box.width, h: box.height }
+    : null;
+  clearPendingImage();
+  emit("recognizeImage", { file, rect });
 }
 
 function openMistake(card: ChatMistakeCardDto) {
@@ -354,7 +392,8 @@ watch(
   async (open) => {
     if (!open) {
       drawerOpen.value = false;
-      clearPastedImage();
+      dragDepth.value = 0;
+      clearPendingImage();
       return;
     }
     await ensureActive();
@@ -371,7 +410,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
-  clearPastedImage();
+  clearPendingImage();
 });
 </script>
 
@@ -379,11 +418,19 @@ onBeforeUnmount(() => {
   <Transition name="panel">
     <section
       v-if="open"
+      ref="shell"
       class="chat"
       :style="panelStyle"
       @pointerdown.stop
       @paste="onPaste"
+      @dragenter.prevent="onDragEnter"
+      @dragover.prevent="onDragOver"
+      @dragleave="onDragLeave"
+      @drop.prevent.stop="onDropImage"
     >
+      <div v-if="dragDepth > 0" class="drop-mask">
+        松开鼠标，识别这张题目图片
+      </div>
       <div
         class="drawer-scrim"
         :class="{ show: drawerOpen }"
@@ -715,17 +762,17 @@ onBeforeUnmount(() => {
       </div>
 
       <footer class="composer">
-        <div v-if="pastedImage" class="paste-tip">
-          <img class="paste-thumb" :src="pastedImage.url" alt="粘贴的图片" />
+        <div v-if="pendingImage" class="paste-tip">
+          <img class="paste-thumb" :src="pendingImage.url" alt="待识别的图片" />
           <div class="paste-copy">
             <strong>识别这张图片为题目吗？</strong>
-            <span>{{ pastedImage.file.name || "粘贴的图片" }}</span>
+            <span>{{ pendingImage.file.name || "待识别的图片" }}</span>
           </div>
           <div class="paste-actions">
-            <button type="button" class="paste-no" @click="dismissPastedImage">
+            <button type="button" class="paste-no" @click="dismissPendingImage">
               否
             </button>
-            <button type="button" class="paste-yes" @click="confirmPastedImage">
+            <button type="button" class="paste-yes" @click="confirmPendingImage">
               是
             </button>
           </div>
@@ -1634,6 +1681,21 @@ onBeforeUnmount(() => {
   padding: 10px 12px 12px;
   border-top: 1px solid rgba(43, 50, 66, 0.07);
   background: rgba(255, 255, 255, 0.55);
+}
+
+.drop-mask {
+  position: absolute;
+  inset: 8px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed rgba(74, 108, 247, 0.55);
+  border-radius: 16px;
+  background: rgba(74, 108, 247, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  color: #4a6cf7;
+  pointer-events: none;
 }
 
 .paste-tip {

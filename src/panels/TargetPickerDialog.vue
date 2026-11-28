@@ -3,6 +3,7 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
+  onMounted,
   reactive,
   ref,
   watch,
@@ -25,8 +26,16 @@ const props = withDefaults(
     defaultSubject: SubjectId;
     capturing?: boolean;
     captureError?: string;
+    /** 打开录入框时不要盖住的窗口（例如聊天窗） */
+    avoid?: { x: number; y: number; w: number; h: number } | null;
   }>(),
-  { preview: null, label: "", capturing: false, captureError: "" },
+  {
+    preview: null,
+    label: "",
+    capturing: false,
+    captureError: "",
+    avoid: null,
+  },
 );
 
 const emit = defineEmits<{
@@ -43,6 +52,7 @@ const card = ref<HTMLElement>();
 const fileInput = ref<HTMLInputElement>();
 
 const pos = reactive({ x: 0, y: 0 });
+const size = reactive({ w: 520 });
 const dragging = ref(false);
 let startX = 0;
 let startY = 0;
@@ -85,11 +95,43 @@ function focusCard() {
   });
 }
 
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
 function resetPosition() {
-  const width = Math.min(520, window.innerWidth - 32);
-  const height = Math.min(600, window.innerHeight - 120);
-  pos.x = Math.max(16, Math.round((window.innerWidth - width) / 2));
-  pos.y = Math.max(56, Math.round((window.innerHeight - height) / 2));
+  const margin = 12;
+  const gap = 14;
+  const fullWidth = Math.min(520, window.innerWidth - 32);
+  const height = Math.min(620, window.innerHeight - 96);
+  const centeredY = Math.max(48, Math.round((window.innerHeight - height) / 2));
+  const avoid = props.avoid;
+
+  if (!avoid) {
+    size.w = fullWidth;
+    pos.x = Math.max(16, Math.round((window.innerWidth - fullWidth) / 2));
+    pos.y = centeredY;
+    return;
+  }
+
+  // 优先放到聊天窗的右侧或左侧，两个窗口并排显示，互不遮挡
+  const leftSpace = Math.round(avoid.x - gap - margin);
+  const rightSpace = Math.round(
+    window.innerWidth - (avoid.x + avoid.w) - gap - margin,
+  );
+  const minWidth = 330;
+  if (rightSpace >= minWidth && rightSpace >= leftSpace) {
+    size.w = Math.min(fullWidth, rightSpace);
+    pos.x = Math.round(avoid.x + avoid.w + gap);
+  } else if (leftSpace >= minWidth) {
+    size.w = Math.min(fullWidth, leftSpace);
+    pos.x = Math.round(avoid.x - gap - size.w);
+  } else {
+    // 窗口太窄，放不下两个并排窗口，只能居中
+    size.w = fullWidth;
+    pos.x = Math.max(margin, Math.round((window.innerWidth - fullWidth) / 2));
+  }
+  pos.y = clamp(Math.round(avoid.y), 48, window.innerHeight - height - margin);
 }
 
 function onDragStart(e: PointerEvent) {
@@ -261,7 +303,14 @@ watch(
   { immediate: true },
 );
 
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown, true);
+  window.removeEventListener("resize", resetPosition);
+});
+
+onMounted(() => {
+  window.addEventListener("resize", resetPosition);
+});
 </script>
 
 <template>
@@ -270,7 +319,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
       v-if="open"
       ref="card"
       class="picker"
-      :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
+      :style="{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${size.w}px` }"
       tabindex="-1"
       @pointerdown.stop
       @pointerup.stop

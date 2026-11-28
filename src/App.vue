@@ -112,9 +112,18 @@ interface PendingSubmission {
   file: File | null;
 }
 
+interface RectBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 const pending = ref<PendingSubmission | null>(null);
 const pickerOpen = ref(false);
 const pickerDefaultSubject = ref<SubjectId>(0);
+/** 从聊天窗打开录入框时，把聊天窗的位置传进去，尽量并排显示不相互遮挡 */
+const pickerAvoid = ref<RectBox | null>(null);
 
 interface RecognitionDraft {
   subjectId: SubjectId;
@@ -157,6 +166,7 @@ function cleanupPending() {
   }
   pending.value = null;
   pickerOpen.value = false;
+  pickerAvoid.value = null;
   dialogError.value = "";
 }
 
@@ -354,6 +364,7 @@ function startSubmission(
   preview: string | null,
   objectUrl: string | null,
   file: File | null = null,
+  avoid: RectBox | null = null,
 ): boolean {
   if (review.value) {
     say("先把刚才识别出的题目确认一下哦～", 2800);
@@ -370,6 +381,7 @@ function startSubmission(
 
   pending.value = { label, source, preview, objectUrl, file };
   pickerDefaultSubject.value = subjectId.value;
+  pickerAvoid.value = avoid;
   pickerOpen.value = true;
   dialogError.value = "";
   setMood("idle");
@@ -461,7 +473,8 @@ function onTargetConfirm(target: TargetSelection) {
 
   pickerOpen.value = false;
   pending.value = null;
-  activePanel.value = null;
+  // 从聊天窗过来的识别流程保持聊天打开，录入框只是并排的另一个窗口
+  if (activePanel.value !== "chat") activePanel.value = null;
 
   void runRecognition(target, task, preview, objectUrl, file);
 }
@@ -637,16 +650,28 @@ function onChatMood(next: PetMood) {
   else setMood(next);
 }
 
-/** 聊天框粘贴图片后选择「是」：带图打开录入框，选好科目章节即可识别 */
-function onChatPasteImage(file: File) {
+/** 聊天框拖入或粘贴图片后选择「是」：并排打开录入框，不覆盖聊天窗 */
+function onChatRecognizeImage(payload: {
+  file: File;
+  rect: RectBox | null;
+}) {
+  const { file, rect } = payload;
   if (!file.type.startsWith("image/")) return;
   const url = URL.createObjectURL(file);
-  if (!startSubmission("upload", file.name || "粘贴的图片", url, url, file)) {
+  if (
+    !startSubmission(
+      "upload",
+      file.name || "待识别的图片",
+      url,
+      url,
+      file,
+      rect,
+    )
+  ) {
     URL.revokeObjectURL(url);
     return;
   }
-  activePanel.value = null;
-  say("粘贴的图片已经放好啦，选好科目章节就开始识别～", 3200);
+  say("图片已经放好啦，选好科目章节就开始识别～", 3200);
 }
 
 function preventDefault(e: Event) {
@@ -732,7 +757,7 @@ onBeforeUnmount(() => {
     @close="closeChat"
     @mood="onChatMood"
     @detail="onChatDetail"
-    @paste-image="onChatPasteImage"
+    @recognize-image="onChatRecognizeImage"
   />
 
   <MistakeBookPanel
@@ -772,6 +797,7 @@ onBeforeUnmount(() => {
     :default-subject="pickerDefaultSubject"
     :capturing="capturing"
     :capture-error="dialogError"
+    :avoid="pickerAvoid"
     @cancel="onTargetCancel"
     @capture="onDialogCapture"
     @upload="onDialogUpload"
