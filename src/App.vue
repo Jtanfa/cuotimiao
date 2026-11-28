@@ -124,6 +124,8 @@ const pickerOpen = ref(false);
 const pickerDefaultSubject = ref<SubjectId>(0);
 /** 从聊天窗打开录入框时，把聊天窗的位置传进去，尽量并排显示不相互遮挡 */
 const pickerAvoid = ref<RectBox | null>(null);
+/** 确认页也沿用同一块避让区域，识别完成后仍然和聊天窗并排 */
+const reviewAvoid = ref<RectBox | null>(null);
 
 interface RecognitionDraft {
   subjectId: SubjectId;
@@ -176,6 +178,7 @@ function discardReview() {
     URL.revokeObjectURL(review.value.objectUrl);
   }
   review.value = null;
+  reviewAvoid.value = null;
 }
 
 function armLockTimeout(id: number) {
@@ -475,6 +478,8 @@ function onTargetConfirm(target: TargetSelection) {
   pending.value = null;
   // 从聊天窗过来的识别流程保持聊天打开，录入框只是并排的另一个窗口
   if (activePanel.value !== "chat") activePanel.value = null;
+  reviewAvoid.value = pickerAvoid.value;
+  pickerAvoid.value = null;
 
   void runRecognition(target, task, preview, objectUrl, file);
 }
@@ -490,7 +495,10 @@ function onManualRecord(target: TargetSelection) {
     return;
   }
 
+  const fromChat = pickerAvoid.value !== null;
+  const avoid = pickerAvoid.value;
   cleanupPending();
+  reviewAvoid.value = avoid;
 
   review.value = {
     subjectId: target.subjectId,
@@ -513,7 +521,8 @@ function onManualRecord(target: TargetSelection) {
     },
   };
 
-  activePanel.value = null;
+  // 从聊天窗过来的手动录入同样保持聊天打开，确认页放在聊天窗旁边
+  if (!fromChat) activePanel.value = null;
   setMood("idle");
   say("手动录入也可以，填好题干和答案就行～", 3200);
 }
@@ -522,6 +531,7 @@ function onManualRecord(target: TargetSelection) {
 async function onReviewConfirm(values: RecognitionResult) {
   const draft = review.value;
   if (!draft) return;
+  const fromChat = reviewAvoid.value !== null;
 
   try {
     await addMistake({
@@ -548,7 +558,8 @@ async function onReviewConfirm(values: RecognitionResult) {
   discardReview();
   setMood("happy", 2400);
   say(`「${values.topic || draft.chapterName}」已经加入错题本啦～`, 3400);
-  activePanel.value = "book";
+  // 从聊天窗发起的识别结束后仍然回到聊天，不抢走正在进行的对话
+  if (!fromChat) activePanel.value = "book";
 }
 
 /** 取消确认：丢弃这次识别结果 */
@@ -812,6 +823,7 @@ onBeforeUnmount(() => {
     :preview="review?.preview ?? null"
     :mode="review?.mode ?? 'recognize'"
     :sample="review?.sample ?? null"
+    :avoid="reviewAvoid"
     @cancel="onReviewCancel"
     @confirm="onReviewConfirm"
   />

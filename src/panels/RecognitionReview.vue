@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { RecognitionResult, SubQuestion } from "../data/types";
 import { optionKeys, optionLetter, toggleOptionKey, type QuestionType } from "../data/question";
 
@@ -12,8 +12,10 @@ const props = withDefaults(
     sample: RecognitionResult | null;
     /** 手动录入时不显示识别相关文案，并可切换题型 */
     mode?: "recognize" | "manual";
+    /** 打开确认页时不要盖住的窗口（例如聊天窗），传了就和它并排显示 */
+    avoid?: { x: number; y: number; w: number; h: number } | null;
   }>(),
-  { mode: "recognize" },
+  { mode: "recognize", avoid: null },
 );
 
 const emit = defineEmits<{
@@ -35,6 +37,89 @@ const form = reactive<RecognitionResult>({
 const card = ref<HTMLElement>();
 /** 综合题当前查看的子问题序号 */
 const activeSub = ref(0);
+
+/** 浮窗位置：和聊天窗并排时使用，也支持拖动 */
+const pos = reactive({ x: 0, y: 0 });
+const size = reactive({ w: 600 });
+const dragging = ref(false);
+let startX = 0;
+let startY = 0;
+let originX = 0;
+let originY = 0;
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function resetPosition() {
+  const margin = 12;
+  const gap = 14;
+  const fullWidth = Math.min(600, window.innerWidth - 32);
+  const maxHeight = Math.min(760, window.innerHeight - 48);
+  const avoid = props.avoid;
+
+  if (!avoid) {
+    size.w = fullWidth;
+    pos.x = Math.max(16, Math.round((window.innerWidth - fullWidth) / 2));
+    pos.y = Math.max(24, Math.round((window.innerHeight - maxHeight) / 2));
+    return;
+  }
+
+  // 放到聊天窗的右侧或左侧，两个窗口并排显示，互不遮挡
+  const leftSpace = Math.round(avoid.x - gap - margin);
+  const rightSpace = Math.round(
+    window.innerWidth - (avoid.x + avoid.w) - gap - margin,
+  );
+  const minWidth = 330;
+  if (rightSpace >= minWidth && rightSpace >= leftSpace) {
+    size.w = Math.min(fullWidth, rightSpace);
+    pos.x = Math.round(avoid.x + avoid.w + gap);
+  } else if (leftSpace >= minWidth) {
+    size.w = Math.min(fullWidth, leftSpace);
+    pos.x = Math.round(avoid.x - gap - size.w);
+  } else {
+    // 窗口太窄，放不下两个并排窗口，只能居中
+    size.w = fullWidth;
+    pos.x = Math.max(margin, Math.round((window.innerWidth - fullWidth) / 2));
+  }
+  pos.y = clamp(Math.round(avoid.y), 24, window.innerHeight - maxHeight - margin);
+}
+
+function onDragStart(e: PointerEvent) {
+  if ((e.target as HTMLElement).closest("button, input, select")) return;
+  dragging.value = true;
+  startX = e.clientX;
+  startY = e.clientY;
+  originX = pos.x;
+  originY = pos.y;
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  } catch {
+    /* 合成事件可能没有有效 pointerId */
+  }
+}
+
+function onDragMove(e: PointerEvent) {
+  if (!dragging.value) return;
+  pos.x = Math.min(
+    Math.max(originX + e.clientX - startX, 8),
+    window.innerWidth - 80,
+  );
+  pos.y = Math.min(
+    Math.max(originY + e.clientY - startY, 40),
+    window.innerHeight - 80,
+  );
+}
+
+function onDragEnd(e: PointerEvent) {
+  if (!dragging.value) return;
+  dragging.value = false;
+  try {
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  } catch {
+    /* 指针已释放 */
+  }
+}
 
 const warnings = computed(() => props.sample?.warnings ?? []);
 const detectedAnswer = computed(() => props.sample?.detectedAnswer ?? "");
@@ -198,11 +283,19 @@ watch(
   ([open]) => {
     if (!open) return;
     fill();
+    resetPosition();
     window.removeEventListener("keydown", onKeydown, true);
     window.addEventListener("keydown", onKeydown, true);
     window.setTimeout(() => card.value?.focus(), 0);
   },
   { immediate: true },
+);
+
+watch(
+  () => props.avoid,
+  () => {
+    if (props.open) resetPosition();
+  },
 );
 
 watch(
@@ -212,7 +305,12 @@ watch(
   },
 );
 
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
+onMounted(() => window.addEventListener("resize", resetPosition));
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown, true);
+  window.removeEventListener("resize", resetPosition);
+});
 </script>
 
 <template>
@@ -222,10 +320,22 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
         ref="card"
         class="review"
         tabindex="-1"
+        :style="{
+          left: `${pos.x}px`,
+          top: `${pos.y}px`,
+          width: `${size.w}px`,
+        }"
         @pointerdown.stop
         @pointerup.stop
       >
-        <header class="head">
+        <header
+          class="head"
+          :class="{ dragging }"
+          @pointerdown="onDragStart"
+          @pointermove="onDragMove"
+          @pointerup="onDragEnd"
+          @pointercancel="onDragEnd"
+        >
           <div class="icon">✅</div>
           <div class="titles">
             <div class="title">
@@ -538,6 +648,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 }
 
 .review {
+  position: fixed;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   width: min(600px, calc(100vw - 32px));
@@ -560,11 +672,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   gap: 10px;
   padding: 14px 12px 13px 14px;
   border-bottom: 1px solid rgba(43, 50, 66, 0.07);
+  cursor: grab;
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.8),
     rgba(255, 255, 255, 0)
   );
+}
+
+.head.dragging {
+  cursor: grabbing;
 }
 
 .icon {
