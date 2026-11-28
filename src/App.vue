@@ -691,6 +691,7 @@ onBeforeUnmount(() => {
   <ChatPanel
     :open="activePanel === 'chat'"
     :anchor="petRect"
+    :subject="subjectId"
     @close="closeChat"
     @mood="onChatMood"
   />

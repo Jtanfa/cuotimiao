@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     upload_dir: str = "data/uploads/recognition"
     log_level: str = "INFO"
 
+    # 聊天 / Agent
+    chat_provider: str = "deepseek"  # deepseek | mock
+    deepseek_chat_model: str = "deepseek-flash"
+    deepseek_chat_thinking: bool = False
+    chat_timeout_seconds: int = 90
+    chat_history_limit: int = 20
+    chat_max_tool_rounds: int = 4
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]

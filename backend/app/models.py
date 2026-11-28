@@ -329,3 +329,54 @@ class RecognitionJob(TimestampMixin, Base):
 
     subject: Mapped[Subject] = relationship()
     chapter: Mapped[Chapter] = relationship()
+
+
+class ChatSession(TimestampMixin, Base):
+    __tablename__ = "chat_sessions"
+    __table_args__ = (
+        Index(
+            "ix_chat_sessions_updated",
+            "updated_at",
+            "id",
+            postgresql_where=text("is_deleted = false"),
+            sqlite_where=text("is_deleted = 0"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(IDType, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(Text(), nullable=False, default="新的对话")
+    subject_id: Mapped[int | None] = mapped_column(
+        IDType, ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True
+    )
+
+    subject: Mapped[Subject | None] = relationship()
+    messages: Mapped[list[ChatMessage]] = relationship(
+        back_populates="session",
+        cascade="save-update, merge",
+    )
+
+
+class ChatMessage(TimestampMixin, Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        Index(
+            "ix_chat_messages_session",
+            "session_id",
+            "created_at",
+            "id",
+            postgresql_where=text("is_deleted = false"),
+            sqlite_where=text("is_deleted = 0"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(IDType, primary_key=True, autoincrement=True)
+    session_id: Mapped[int] = mapped_column(
+        IDType, ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text(), nullable=False, default="")
+    # 助手回复里调用过哪些工具，仅用于界面展示和审计
+    tools: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
+    meta: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+
+    session: Mapped[ChatSession] = relationship(back_populates="messages")

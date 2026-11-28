@@ -68,7 +68,7 @@ interface StatsDto {
   note: string;
 }
 
-interface RecognitionDto {
+export interface RecognitionDto {
   jobId: number;
   status: string;
   durationMs: number;
@@ -87,6 +87,41 @@ interface RecognitionDto {
     confidence: number;
     rawText: string;
   } | null;
+}
+
+export interface ChatToolTraceDto {
+  name: string;
+  label: string;
+  detail: string;
+  status: "done";
+}
+
+export interface ChatMessageDto {
+  id: number;
+  role: "user" | "assistant";
+  text: string;
+  tools: ChatToolTraceDto[];
+  createdAt: string;
+}
+
+export interface ChatSessionDto {
+  id: number;
+  title: string;
+  subjectId: number | null;
+  preview: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatSessionDetailDto extends ChatSessionDto {
+  messages: ChatMessageDto[];
+}
+
+export interface ChatSendDto {
+  session: ChatSessionDto;
+  userMessage: ChatMessageDto;
+  assistantMessage: ChatMessageDto;
 }
 
 export interface MistakeListQuery {
@@ -263,5 +298,46 @@ export const api = {
       confidence: result.confidence,
       rawText: result.rawText,
     };
+  },
+
+  async listChatSessions(): Promise<ChatSessionDto[]> {
+    const data = await request<ListData<ChatSessionDto>>("/chat/sessions");
+    return data.items;
+  },
+
+  async createChatSession(
+    payload: { subjectId?: number | null; title?: string } = {},
+  ): Promise<ChatSessionDto> {
+    return request<ChatSessionDto>("/chat/sessions", {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  async getChatSession(id: number): Promise<ChatSessionDetailDto> {
+    return request<ChatSessionDetailDto>(`/chat/sessions/${id}`);
+  },
+
+  async updateChatSession(id: number, title: string): Promise<ChatSessionDto> {
+    return request<ChatSessionDto>(`/chat/sessions/${id}`, {
+      method: "PATCH",
+      body: { title },
+    });
+  },
+
+  async deleteChatSession(id: number): Promise<{ id: number }> {
+    return request<{ id: number }>(`/chat/sessions/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  async sendChatMessage(
+    id: number,
+    payload: { text: string; subjectId?: number | null },
+  ): Promise<ChatSendDto> {
+    return request<ChatSendDto>(`/chat/sessions/${id}/messages`, {
+      method: "POST",
+      body: payload,
+    });
   },
 };

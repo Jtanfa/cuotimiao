@@ -260,3 +260,74 @@ class RecognitionData(BaseModel):
     status: str
     result: RecognitionResultOut | None
     durationMs: int
+
+
+# ---------- 聊天 ----------
+
+
+class ChatToolTraceOut(BaseModel):
+    name: str
+    label: str
+    detail: str = ""
+    status: Literal["done"] = "done"
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    role: Literal["user", "assistant"]
+    text: str
+    tools: list[ChatToolTraceOut] = Field(default_factory=list)
+    createdAt: str
+
+
+class ChatSessionOut(BaseModel):
+    id: int
+    title: str
+    subjectId: int | None
+    preview: str
+    messageCount: int
+    createdAt: str
+    updatedAt: str
+
+
+class ChatSessionDetail(ChatSessionOut):
+    messages: list[ChatMessageOut]
+
+
+class ChatSessionCreate(BaseModel):
+    title: str = ""
+    subjectId: int | None = None
+
+    @model_validator(mode="after")
+    def trim(self):
+        self.title = (self.title or "").strip()
+        return self
+
+
+class ChatSessionUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def trim(self):
+        self.title = self.title.strip()
+        if not self.title:
+            raise ValueError("会话标题不能为空")
+        return self
+
+
+class ChatSendIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    subjectId: int | None = None
+
+    @model_validator(mode="after")
+    def trim(self):
+        self.text = self.text.strip()
+        if not self.text:
+            raise ValueError("消息不能为空")
+        return self
+
+
+class ChatSendOut(BaseModel):
+    session: ChatSessionOut
+    userMessage: ChatMessageOut
+    assistantMessage: ChatMessageOut

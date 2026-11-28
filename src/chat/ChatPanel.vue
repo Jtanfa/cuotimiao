@@ -4,12 +4,15 @@ import {
   useChatSessions,
   type ChatConversation,
 } from "./useChatSessions";
+import { renderMarkdown } from "./markdown";
 import { useAnchoredPanel } from "../ui/useAnchoredPanel";
 import type { PetMood } from "../pet/lines";
 
 const props = defineProps<{
   open: boolean;
   anchor: { x: number; y: number; w: number; h: number };
+  /** 桌宠当前科目，发消息时一起带给 agent 做上下文 */
+  subject: number;
 }>();
 
 const emit = defineEmits<{ close: []; mood: [mood: PetMood] }>();
@@ -20,8 +23,12 @@ const {
   messages,
   streaming,
   activeStreaming,
-  newConversation,
+  loadingList,
+  loadingMessages,
+  listError,
+  bootstrap,
   ensureActive,
+  newConversation,
   selectConversation,
   deleteConversation,
   send,
@@ -48,22 +55,26 @@ const hasUserMessage = computed(() =>
 
 const statusText = computed(() => {
   if (activeStreaming.value) return "正在思考…";
+  if (loadingMessages.value) return "正在加载…";
+  if (listError.value) return "连接后端失败";
   if (messages.value.length === 0) return "在线 · 随时可以问我";
   return "在线";
 });
 
 const sortedConversations = computed(() =>
-  [...conversations.value].sort((a, b) => b.updatedAt - a.updatedAt),
+  [...conversations.value].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  ),
 );
 
-function isStreamingTail(id: string) {
+function isStreamingTail(id: number) {
   return (
     activeStreaming.value &&
     messages.value[messages.value.length - 1]?.id === id
   );
 }
 
-function formatConversationTime(ts: number) {
+function formatConversationTime(ts: string | number) {
   const date = new Date(ts);
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -76,35 +87,31 @@ function formatConversationTime(ts: number) {
 }
 
 function previewOf(conversation: ChatConversation) {
-  const last = conversation.messages[conversation.messages.length - 1];
-  if (!last) return "还没有消息";
-  if (last.text) return last.text.replace(/\s+/g, " ").slice(0, 40);
-  return last.tool?.label ?? "新对话";
+  return conversation.preview || "还没有消息";
 }
 
-function startNewConversation() {
-  newConversation();
+async function startNewConversation() {
+  await newConversation(props.subject);
   drawerOpen.value = false;
   draft.value = "";
   resizeInput();
-  void nextTick(() => {
-    inputRef.value?.focus();
-    scrollToBottom();
-  });
+  await nextTick();
+  inputRef.value?.focus();
+  scrollToBottom();
 }
 
-function pickConversation(id: string) {
-  selectConversation(id);
+async function pickConversation(id: string | number) {
+  await selectConversation(Number(id));
   drawerOpen.value = false;
-  void nextTick(() => {
-    inputRef.value?.focus();
-    scrollToBottom();
-  });
+  await nextTick();
+  inputRef.value?.focus();
+  scrollToBottom();
 }
 
-function removeConversation(id: string) {
-  deleteConversation(id);
-  void nextTick(scrollToBottom);
+async function removeConversation(id: string | number) {
+  await deleteConversation(Number(id));
+  await nextTick();
+  scrollToBottom();
 }
 
 function submit(preset?: string) {
@@ -112,7 +119,7 @@ function submit(preset?: string) {
   if (!text || streaming.value) return;
   draft.value = "";
   resizeInput();
-  void send(text).then(() => {
+  void send(text, props.subject).then(() => {
     if (!drawerOpen.value) void nextTick(scrollToBottom);
   });
 }
@@ -143,10 +150,6 @@ function onKeydown(e: KeyboardEvent) {
   emit("close");
 }
 
-function askAbout(card: { stem: string }) {
-  submit(`帮我讲讲这道题：${card.stem.slice(0, 14)}…`);
-}
-
 watch(
   () => [messages.value, streaming.value],
   () => nextTick(scrollToBottom),
@@ -160,7 +163,7 @@ watch(
       drawerOpen.value = false;
       return;
     }
-    ensureActive();
+    await ensureActive();
     await nextTick();
     inputRef.value?.focus();
     scrollToBottom();
@@ -168,6 +171,7 @@ watch(
 );
 
 onMounted(() => {
+  void bootstrap();
   window.addEventListener("keydown", onKeydown);
 });
 
@@ -206,7 +210,7 @@ onBeforeUnmount(() => {
         </button>
 
         <div v-if="sortedConversations.length === 0" class="drawer-empty">
-          还没有历史对话，聊几句就会记在这里。
+          {{ loadingList ? "正在加载对话记录…" : "还没有历史对话，聊几句就会记在这里。" }}
         </div>
 
         <div v-else class="drawer-list">
@@ -225,7 +229,7 @@ onBeforeUnmount(() => {
               <span class="conv-preview">{{ previewOf(c) }}</span>
               <span class="conv-meta">
                 {{ formatConversationTime(c.updatedAt) }} ·
-                {{ c.messages.length }} 条
+                {{ c.messageCount }} 条
               </span>
             </button>
             <button
@@ -290,6 +294,8 @@ onBeforeUnmount(() => {
       </header>
 
       <div ref="listRef" class="list">
+        <div v-if="listError" class="list-error">{{ listError }}</div>
+
         <div v-if="messages.length === 0" class="empty">
           <div class="empty-emoji">📚</div>
           <p class="empty-title">今天想先解决哪道题？</p>
@@ -311,31 +317,20 @@ onBeforeUnmount(() => {
 
           <div v-else class="content">
             <div
-              v-if="m.tool"
+              v-for="(t, ti) in m.tools ?? []"
+              :key="`${m.id}-${ti}`"
               class="tool"
-              :class="m.tool.status"
+              :class="t.status"
             >
-              <i v-if="m.tool.status === 'running'" class="spin" />
+              <i v-if="t.status === 'running'" class="spin" />
               <span v-else class="check">✓</span>
-              <span class="tool-label">{{ m.tool.label }}</span>
-              <span v-if="m.tool.detail" class="tool-detail">{{ m.tool.detail }}</span>
+              <span class="tool-label">{{ t.label }}</span>
+              <span v-if="t.detail" class="tool-detail">{{ t.detail }}</span>
             </div>
 
-            <p v-if="m.text" class="text">
-              {{ m.text }}<span v-if="isStreamingTail(m.id)" class="caret" />
-            </p>
-
-            <div v-if="m.cards?.length" class="cards">
-              <article v-for="c in m.cards" :key="c.id" class="card">
-                <div class="card-top">
-                  <span class="tag">{{ c.subject }}</span>
-                  <span class="mastery" :title="`掌握度 ${c.mastery}/3`">
-                    <i v-for="n in 3" :key="n" :class="{ on: n <= c.mastery }" />
-                  </span>
-                </div>
-                <p class="stem">{{ c.stem }}</p>
-                <button class="card-act" @click="askAbout(c)">查看解析 →</button>
-              </article>
+            <div v-if="m.text" class="text md" :class="{ failed: m.failed }">
+              <span class="md-body" v-html="renderMarkdown(m.text)" />
+              <span v-if="isStreamingTail(m.id)" class="caret" />
             </div>
           </div>
         </div>
@@ -775,6 +770,73 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.text.md {
+  white-space: normal;
+}
+
+.md :deep(p) {
+  margin: 0 0 6px;
+}
+
+.md :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.md :deep(strong) {
+  font-weight: 650;
+  color: #1f2636;
+}
+
+.md :deep(ul),
+.md :deep(ol) {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+
+.md :deep(li) {
+  margin: 2px 0;
+}
+
+.md :deep(h3),
+.md :deep(h4) {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.md :deep(h3:first-child),
+.md :deep(h4:first-child) {
+  margin-top: 0;
+}
+
+.md :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(74, 108, 247, 0.08);
+  font-size: 12px;
+}
+
+.md :deep(a) {
+  color: #4a6cf7;
+}
+
+.text.failed {
+  padding: 7px 10px;
+  border-radius: 10px;
+  color: #b23b3b;
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.list-error {
+  padding: 7px 10px;
+  border: 1px solid rgba(239, 68, 68, 0.18);
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.06);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #b23b3b;
 }
 
 .caret {

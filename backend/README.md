@@ -2,7 +2,7 @@
 
 Python + FastAPI + PostgreSQL 16 + pgvector。
 
-这一期实现科目、章节、错题、摘要、归档、统计、同步识别和 IP 鉴权；聊天 / RAG 暂不实现。
+这一期实现科目、章节、错题、摘要、归档、统计、同步识别、Agent 聊天和 IP 鉴权；RAG 暂不实现。
 
 ## 技术栈
 
@@ -78,6 +78,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 - 参数错误 `42200`
 - IP 未授权 `14001`
 - 识别超时 `13002`
+- 聊天会话不存在 `15001`
+- 聊天超时 `15004`
 - 服务器错误 `50000`
 
 成功、参数错误、未授权、冲突等仍使用对应 HTTP 状态码；前端以 `code === 0` 判断成功。
@@ -221,6 +223,79 @@ Content-Type: multipart/form-data
 | `image` | 题目图片 |
 
 同步返回识别结果，不做轮询。
+
+### Agent 聊天
+
+会话和消息都保存在数据库，不再依赖浏览器 localStorage。
+
+```http
+GET    /api/v1/chat/sessions
+POST   /api/v1/chat/sessions
+GET    /api/v1/chat/sessions/{id}
+PATCH  /api/v1/chat/sessions/{id}
+DELETE /api/v1/chat/sessions/{id}
+POST   /api/v1/chat/sessions/{id}/messages
+```
+
+发送消息：
+
+```json
+{
+  "text": "帮我看看今天该复习什么？",
+  "subjectId": 1
+}
+```
+
+返回：
+
+```json
+{
+  "session": {
+    "id": 1,
+    "title": "帮我看看今天该复习什么？",
+    "subjectId": 1,
+    "preview": "今天会计只有 1 道待复习的题……",
+    "messageCount": 2,
+    "createdAt": "2026-11-28T19:30:31+08:00",
+    "updatedAt": "2026-11-28T19:30:36+08:00"
+  },
+  "userMessage": { "id": 1, "role": "user", "text": "……", "tools": [] },
+  "assistantMessage": {
+    "id": 2,
+    "role": "assistant",
+    "text": "……",
+    "tools": [
+      { "name": "get_stats", "label": "读取统计", "detail": "会计 · 待复习 1 道", "status": "done" }
+    ]
+  }
+}
+```
+
+Agent 会根据问题自动调用工具：
+
+| 工具 | 作用 |
+|---|---|
+| `list_subjects` | 查看科目和章节 |
+| `get_stats` | 查询科目 / 章节统计 |
+| `search_mistakes` | 按科目、章节、关键词、掌握状态检索错题 |
+| `get_mistake_detail` | 读取一道错题的完整内容 |
+
+聊天配置：
+
+```env
+CHAT_PROVIDER=deepseek
+DEEPSEEK_CHAT_MODEL=deepseek-flash
+DEEPSEEK_CHAT_THINKING=false
+CHAT_TIMEOUT_SECONDS=90
+CHAT_HISTORY_LIMIT=20
+CHAT_MAX_TOOL_ROUNDS=4
+```
+
+- 复用 `DEEPSEEK_API_KEY`，与识别共用同一个 Key。
+- `CHAT_PROVIDER=mock` 或没有配置 Key 时，使用本地模拟回复，方便开发。
+- 每个会话最多带最近 `CHAT_HISTORY_LIMIT` 条消息作为上下文。
+- 工具最多连续调用 `CHAT_MAX_TOOL_ROUNDS` 轮，然后强制模型给出最终回答。
+- 删除会话为软删除，同时软删除该会话下的消息。
 
 ## DeepSeek OCR
 
