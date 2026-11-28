@@ -3,6 +3,29 @@
 桌面宠物形态的错题本：把题目图片拖到桌宠身上 → 识别题干和答案（也可以跳过识别直接手动录入） → 补充自己的注意点 → 入库；
 之后可以用自然语言查询、修改，并按间隔重复复习。
 
+## 项目演示
+
+> 截图使用 `python -m app.seed` 的演示数据，不是真实用户数据。
+
+<table>
+  <tr>
+    <td width="34%" align="center"><img src="docs/images/01-pet-menu.png" alt="桌宠和悬停菜单" /><br /><sub>桌宠 · 悬停菜单：科目 / 录入 / 错题 / 归档 / 总结</sub></td>
+    <td width="66%" align="center"><img src="docs/images/02-mistake-book.png" alt="错题本" /><br /><sub>错题本 · 章节 tab、日期筛选、进度、摘要、删除</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/03-mistake-detail.png" alt="题目详情" /><br /><sub>题目详情 · 页面导航、整题与答案解析</sub></td>
+    <td align="center"><img src="docs/images/06-record-dialog.png" alt="录入题目" /><br /><sub>录入题目 · 上传 / 截图 / 手动录入，先确认科目章节</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/04-archive.png" alt="已掌握归档" /><br /><sub>归档 · 点过「我明白啦」的题目，样式与错题本一致</sub></td>
+    <td align="center"><img src="docs/images/05-analysis.png" alt="错题分析" /><br /><sub>错题分析 · 统计卡可跳转、近 7 天复习、随机复习</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/08-recognition-review.png" alt="识别确认" /><br /><sub>识别确认 · 题干 / 选项 / 我的答案 / 正确答案可改，确认后才入库</sub></td>
+    <td align="center"><img src="docs/images/07-chat.png" alt="Agent 聊天" /><br /><sub>Agent 聊天 · 检索错题、讲思路、工具轨迹与题卡</sub></td>
+  </tr>
+</table>
+
 ## 架构
 
 ```
