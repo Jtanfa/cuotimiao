@@ -129,18 +129,78 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 
 ## 部署
 
-后端部署到服务器（Nginx 反代 + IP 直连，公网只开 22 / 80）：
+### 后端
+
+服务器代码在 `/srv/cuotimiao/app`（git clone），Nginx `:80` 反代 `127.0.0.1:8100`，PostgreSQL 只监听 `127.0.0.1:5432`，安全组只放行 22（SSH）和 80（HTTP），不要开 8100 / 5432。
+
+- systemd 跑 `uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1`；
+- `.env` 里 `APP_ENV=prod`，`DATABASE_URL` 密码里的 `@` 要写成 `%40`；
+- 桌面客户端构建时 API 地址用 `http://120.79.177.105/api/v1`（不带 `:8100`）。
+
+### Web 版前端
+
+`npm run build:web` 会加载 `.env.web`，把 API 基址设成相对路径 `/api/v1`，页面和接口同源，不涉及 CORS。
 
 ```bash
-scp deploy/deploy.sh root@120.79.177.105:/root/deploy.sh
-ssh root@120.79.177.105
-sudo DEEPSEEK_API_KEY=sk-xxx bash /root/deploy.sh
+npm run build:web
+ssh root@120.79.177.105 "install -d -o cuotimiao -g cuotimiao -m 755 /srv/cuotimiao/web"
+rsync -avz --delete dist/ root@120.79.177.105:/srv/cuotimiao/web/
 ```
 
-- Nginx `:80` → `uvicorn 127.0.0.1:8100`，PostgreSQL 只监听 `127.0.0.1:5432`；
-- 安全组只需要放行 22（SSH）和 80（HTTP），不要开 8100 / 5432；
-- 分步说明、升级、备份和排查见 [`deploy/README.md`](deploy/README.md)；
-- 客户端打包时把 API 地址改成 `http://120.79.177.105/api/v1`（不再带 `:8100`）。
+服务器上的 Nginx 站点（静态页面 + API 反代，替换原配置后 `nginx -t && systemctl reload nginx`）：
+
+```nginx
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+
+    client_max_body_size 12m;
+    root /srv/cuotimiao/web;
+    index index.html;
+
+    access_log /var/log/nginx/cuotimiao.access.log;
+    error_log  /var/log/nginx/cuotimiao.error.log;
+
+    location = /health {
+        proxy_pass http://127.0.0.1:8100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /api/v1/ {
+        proxy_pass http://127.0.0.1:8100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+
+    # 需要时挡住接口文档
+    location ~ ^/(docs|redoc|openapi\.json)$ {
+        return 404;
+    }
+
+    location /assets/ {
+        expires 7d;
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
+```
+
+打开 `http://120.79.177.105/` 即是网页版。安全组把 80 限制在自己的 IP 时，只有你能访问。
 
 ## 打包
 
@@ -148,8 +208,11 @@ sudo DEEPSEEK_API_KEY=sk-xxx bash /root/deploy.sh
 
 ```powershell
 npm ci
+$env:VITE_API_BASE_URL="http://120.79.177.105/api/v1"
 npm run tauri build
 ```
+
+`VITE_API_BASE_URL` 是构建时写死的，不传就会连 `127.0.0.1:8100`。
 
 产物：`src-tauri/target/release/bundle/nsis/*.exe`
 
