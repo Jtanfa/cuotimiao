@@ -34,7 +34,7 @@ src/            前端（Vue 3 + TS）
   chat/         Agent 聊天窗（点击桌宠显示 / 收起）
   panels/       错题本、归档、错题分析、录入题目（科目章节归类）
   ui/           浮窗定位与通用浮窗组件
-  desktop/      桌面背景、截图封装
+  desktop/      截图封装
   data/         类型、日期/题型工具、接口数据 store
   api/          HTTP 请求封装（统一响应、错误处理、DTO 映射）
 src-tauri/      Rust 壳
@@ -46,6 +46,7 @@ backend/        Python 服务端（FastAPI + PostgreSQL，已实现科目 / 错�
 浏览器里已经能跑起来一个桌宠，业务数据已接入 `backend/`：
 
 - 待机呼吸 / 眨眼 / 视线跟随鼠标；模型等比缩放、底部对齐；整体高度为早期版本的一半
+- 打包成桌面应用后窗口完全透明、没有标题栏和背景，桌面上只看到桌宠本身；拖动桌宠会带着整个窗口在桌面上移动（浏览器里预览时是白色，属于浏览器默认底色，不是应用背景）
 - 点击桌宠显示 / 收起 Trae 风格 Agent 聊天窗（工具步骤、Markdown 回复、打字机效果）；支持「新增对话」和左侧抽屉式历史会话，会话与消息写入后端数据库，DeepSeek Agent 可自动查询科目、统计、错题列表和题目详情
 - 聊天输入框支持拖入或粘贴题目图片：会先问「识别这张图片为题目吗」，选「否」不做任何事，选「是」会在聊天窗旁边打开录入窗口（不遮挡聊天窗）并带入图片，选好科目章节点「开始识别」即可；识别完成后确认页同样在聊天窗旁边打开，聊天不会被关闭或覆盖；窗口太窄时会自动寻找放得下的一侧
 - 聊天里的错题列表会显示成题卡，点「查看详情」直接跳到该题的详情页；已删除的题卡会提示失效
@@ -85,6 +86,15 @@ VITE_API_BASE_URL=https://api.example.com/api/v1 npm run dev
 - **Windows**：由浏览器/WebView 弹出屏幕或窗口选择框。
 
 打包成 Tauri 后，如果目标 WebView 不支持 `getDisplayMedia`，把 `captureScreen()` 换成 Rust 侧截图命令即可（macOS 用 ScreenCaptureKit，Windows 用 Windows.Graphics.Capture），上层预览 / 识别流程不用改。
+
+### 桌面窗口（无背景）
+
+`src-tauri/tauri.conf.json` 里主窗口是 `transparent: true` + `decorations: false`，页面 `html / body / #app` 也是透明的，所以打包后只显示桌宠和打开的面板，不显示渐变背景或白色底板。
+
+- 窗口没有标题栏，拖动桌宠时调用 Tauri 的 `startDragging()` 移动整个窗口（浏览器预览不支持，自动退回页面内拖拽）；
+- `dragDropEnabled: false`：关掉 Tauri 自带的文件拖放拦截，让 Windows 上也能用网页的 HTML5 拖拽把图片拖到桌宠 / 聊天框；
+- 关闭应用：从任务栏右键关闭，或聚焦窗口后 `Alt + F4`；
+- 窗口大小仍是 420×640（聊天、错题本等面板要在这个范围内展开），所以桌宠周围的透明区域仍然属于应用窗口，会接收鼠标点击。
 
 ## 环境要求
 

@@ -9,6 +9,8 @@ body,
 #app {
   height: 100%;
   margin: 0;
+  /* 桌面宠物：窗口本身透明，只显示桌宠和面板 */
+  background: transparent;
 }
 
 body {

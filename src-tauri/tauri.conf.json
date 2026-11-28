@@ -12,10 +12,17 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "cuotimiao",
         "width": 420,
         "height": 640,
-        "resizable": false
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "backgroundColor": "#00000000",
+        "skipTaskbar": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

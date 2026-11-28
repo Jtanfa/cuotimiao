@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import Live2DStage from "./Live2DStage.vue";
 import PetBubble from "./PetBubble.vue";
 import PetMenu from "./PetMenu.vue";
@@ -126,6 +128,21 @@ function onPointerMove(e: PointerEvent) {
     moved = true;
     moving.value = true;
   }
+
+  // 打包成桌面应用后没有可拖动的标题栏，拖桌宠就是拖整个透明窗口
+  if (moved && isTauri()) {
+    dragging.value = false;
+    moving.value = false;
+    hovered.value = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* 指针已释放或无捕获 */
+    }
+    void getCurrentWindow().startDragging();
+    return;
+  }
+
   pos.x = originX + dx;
   pos.y = originY + dy;
   clampPos();

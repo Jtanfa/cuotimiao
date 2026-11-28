@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import DesktopBackdrop from "./desktop/DesktopBackdrop.vue";
 import PetWidget from "./pet/PetWidget.vue";
 import ChatPanel from "./chat/ChatPanel.vue";
 import MistakeBookPanel from "./panels/MistakeBookPanel.vue";
@@ -744,8 +743,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <DesktopBackdrop />
-
   <PetWidget
     :mood="mood"
     :bubble="bubble"
