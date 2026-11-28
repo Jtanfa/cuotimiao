@@ -42,7 +42,6 @@ docker compose up -d db
 cp .env.example .env
 
 # 编辑 .env，填 DEEPSEEK_API_KEY
-# 默认只允许本机访问
 
 uv venv .venv
 source .venv/bin/activate
@@ -61,6 +60,10 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 - 健康检查: `http://127.0.0.1:8100/health`
 
 前端默认连接 `http://127.0.0.1:8100/api/v1`，可以在启动前端时用 `VITE_API_BASE_URL` 覆盖。
+
+## 生产部署
+
+生产环境用 Nginx 统一入口：公网 80 → `127.0.0.1:8100`，PostgreSQL 只绑 `127.0.0.1:5432`，公网只需要放行 22 / 80。一键脚本和分步操作见 [`../deploy/README.md`](../deploy/README.md)。
 
 ## 统一返回
 

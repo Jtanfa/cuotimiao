@@ -127,6 +127,21 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 
 详见 `backend/README.md`。
 
+## 部署
+
+后端部署到服务器（Nginx 反代 + IP 直连，公网只开 22 / 80）：
+
+```bash
+scp deploy/deploy.sh root@120.79.177.105:/root/deploy.sh
+ssh root@120.79.177.105
+sudo DEEPSEEK_API_KEY=sk-xxx bash /root/deploy.sh
+```
+
+- Nginx `:80` → `uvicorn 127.0.0.1:8100`，PostgreSQL 只监听 `127.0.0.1:5432`；
+- 安全组只需要放行 22（SSH）和 80（HTTP），不要开 8100 / 5432；
+- 分步说明、升级、备份和排查见 [`deploy/README.md`](deploy/README.md)；
+- 客户端打包时把 API 地址改成 `http://120.79.177.105/api/v1`（不再带 `:8100`）。
+
 ## 打包
 
 必须在 Windows 环境执行（本机为 Intel Mac，Windows VM 为 x64）：
