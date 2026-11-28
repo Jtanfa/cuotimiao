@@ -5,6 +5,7 @@ from app.core.db import get_db
 from app.core.response import ListData, ok
 from app.schemas import (
     ApiResponse,
+    ChatResumeIn,
     ChatSendIn,
     ChatSendOut,
     ChatSessionCreate,
@@ -72,3 +73,16 @@ def send_message(
     db: Session = Depends(get_db),
 ):
     return ok(chat_service.send_message(db, session_id, payload), "已回复")
+
+
+@router.post(
+    "/sessions/{session_id}/resume",
+    response_model=ApiResponse[ChatSendOut],
+    status_code=201,
+)
+def resume_message(
+    session_id: int,
+    payload: ChatResumeIn,
+    db: Session = Depends(get_db),
+):
+    return ok(chat_service.resume_message(db, session_id, payload), "已处理")

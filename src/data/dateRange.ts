@@ -20,6 +20,8 @@ export interface DateRange {
 export interface PanelFilterRequest {
   chapterId: number;
   range: DateRange | null;
+  /** 从聊天卡片等入口直接打开某道题的详情 */
+  detailId?: number | null;
   /** 每次请求递增，保证重复打开同一条件也会重新应用 */
   nonce: number;
 }

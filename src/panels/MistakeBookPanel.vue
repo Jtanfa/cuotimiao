@@ -12,6 +12,7 @@ import {
   chaptersOf,
   markUnderstood,
   progressOf,
+  removeMistake,
   subjectNameOf,
   updateMistakeSummary,
 } from "../data/store";
@@ -42,6 +43,9 @@ const selectedId = ref<number | null>(null);
 const addingChapter = ref(false);
 const newChapter = ref("");
 const chapterError = ref("");
+/** 正在二次确认删除的错题 ID */
+const confirmingDeleteId = ref<number | null>(null);
+const deleteError = ref("");
 
 const selected = computed<Mistake | null>(
   () => props.mistakes.find((item) => item.id === selectedId.value) ?? null,
@@ -167,6 +171,27 @@ async function onDetailUnderstood(id: number) {
 
 onBeforeUnmount(() => window.clearTimeout(closeDetailTimer));
 
+function askDelete(m: Mistake) {
+  confirmingDeleteId.value = m.id;
+  deleteError.value = "";
+}
+
+function cancelDelete() {
+  confirmingDeleteId.value = null;
+  deleteError.value = "";
+}
+
+async function confirmDelete(m: Mistake) {
+  const ok = await removeMistake(m.id);
+  if (!ok) {
+    deleteError.value = "删除失败，请稍后再试";
+    return;
+  }
+  if (selectedId.value === m.id) selectedId.value = null;
+  confirmingDeleteId.value = null;
+  deleteError.value = "";
+}
+
 function chooseSubject(id: SubjectId) {
   if (id === props.subject) return;
   // 页面内切换科目只重置章节，时间和桌宠脚下的学科都不受影响
@@ -174,6 +199,8 @@ function chooseSubject(id: SubjectId) {
   selectedId.value = null;
   addingChapter.value = false;
   chapterError.value = "";
+  confirmingDeleteId.value = null;
+  deleteError.value = "";
   emit("subject", id);
 }
 
@@ -215,9 +242,11 @@ watch(
     chapterFilter.value = request.chapterId ?? 0;
     rangeStart.value = request.range?.start ?? "";
     rangeEnd.value = request.range?.end ?? "";
-    selectedId.value = null;
+    selectedId.value = request.detailId ?? null;
     addingChapter.value = false;
     chapterError.value = "";
+    confirmingDeleteId.value = null;
+    deleteError.value = "";
   },
   { immediate: true },
 );
@@ -225,7 +254,11 @@ watch(
 watch(
   () => props.open,
   (open) => {
-    if (!open) selectedId.value = null;
+    if (!open) {
+      selectedId.value = null;
+      confirmingDeleteId.value = null;
+      deleteError.value = "";
+    }
   },
 );
 </script>
@@ -336,8 +369,42 @@ watch(
               <span class="topic">{{ m.topic }}</span>
               <span class="date">{{ formatMistakeDate(m.createdAt) }}</span>
             </div>
-            <ProgressBadge :level="progressOf(m)" />
+            <div class="card-tools">
+              <ProgressBadge :level="progressOf(m)" />
+              <button
+                type="button"
+                class="delete-btn"
+                title="删除这道错题"
+                aria-label="删除这道错题"
+                @click.stop="askDelete(m)"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.6 4.5l.6 8.2h5.6l.6-8.2" />
+                </svg>
+              </button>
+            </div>
           </div>
+
+          <div v-if="confirmingDeleteId === m.id" class="delete-confirm" @click.stop>
+            <span>删除「{{ m.topic }}」？删除后不会出现在错题本和归档里。</span>
+            <button type="button" class="mini danger" @click.stop="confirmDelete(m)">
+              删除
+            </button>
+            <button type="button" class="mini ghost" @click.stop="cancelDelete">
+              取消
+            </button>
+          </div>
+          <p v-if="deleteError && confirmingDeleteId === m.id" class="delete-error">
+            {{ deleteError }}
+          </p>
 
           <p class="stem">{{ m.stem }}</p>
 
@@ -517,6 +584,78 @@ watch(
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.card-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.delete-btn {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #b0b6c2;
+  cursor: pointer;
+  opacity: 0.55;
+  transition:
+    opacity 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.delete-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.card:hover .delete-btn {
+  opacity: 1;
+}
+
+.delete-btn:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: #d95454;
+}
+
+.delete-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(239, 68, 68, 0.18);
+  background: rgba(239, 68, 68, 0.06);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #b23b3b;
+}
+
+.delete-confirm span {
+  flex: 1;
+  min-width: 140px;
+}
+
+.mini.danger {
+  border: 0;
+  background: #ef4444;
+  color: #fff;
+  font-weight: 600;
+}
+
+.delete-error {
+  margin: 6px 0 0;
+  font-size: 10px;
+  color: #d95454;
 }
 
 .card-title {

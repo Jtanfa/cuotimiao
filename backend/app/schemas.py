@@ -272,11 +272,61 @@ class ChatToolTraceOut(BaseModel):
     status: Literal["done"] = "done"
 
 
+class ChatMistakeCardOut(BaseModel):
+    id: int
+    subjectId: int
+    subject: str
+    chapter: str
+    topic: str
+    stem: str
+    type: Literal["short", "choice", "composite"]
+    understood: bool
+
+
+class ChatMistakeDraftOut(BaseModel):
+    subjectId: int | None = None
+    subject: str = ""
+    chapterId: int | None = None
+    chapter: str = ""
+    createChapter: bool = False
+    topic: str = ""
+    stem: str = ""
+    type: Literal["short", "choice", "composite"] = "short"
+    options: list[str] = Field(default_factory=list)
+    subQuestions: list[SubQuestionOut] = Field(default_factory=list)
+    myAnswer: str = ""
+    correctAnswer: str = ""
+    analysis: str = ""
+
+
+class ChatMistakeDraftIn(BaseModel):
+    """人工确认时允许覆盖的内容字段；科目和章节仍按名称重新解析。"""
+
+    subjectName: str | None = None
+    chapterName: str | None = None
+    topic: str | None = None
+    stem: str | None = None
+    type: Literal["short", "choice", "composite"] | None = None
+    options: list[str] | None = None
+    subQuestions: list[SubQuestionIn] | None = None
+    myAnswer: str | None = None
+    correctAnswer: str | None = None
+    analysis: str | None = None
+
+
+class ChatPendingActionOut(BaseModel):
+    kind: Literal["create_mistake"] = "create_mistake"
+    status: Literal["pending", "approved", "canceled"] = "pending"
+    draft: ChatMistakeDraftOut
+
+
 class ChatMessageOut(BaseModel):
     id: int
     role: Literal["user", "assistant"]
     text: str
     tools: list[ChatToolTraceOut] = Field(default_factory=list)
+    cards: list[ChatMistakeCardOut] = Field(default_factory=list)
+    pendingAction: ChatPendingActionOut | None = None
     createdAt: str
 
 
@@ -325,6 +375,11 @@ class ChatSendIn(BaseModel):
         if not self.text:
             raise ValueError("消息不能为空")
         return self
+
+
+class ChatResumeIn(BaseModel):
+    approved: bool
+    draft: ChatMistakeDraftIn | None = None
 
 
 class ChatSendOut(BaseModel):

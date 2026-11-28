@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     chat_timeout_seconds: int = 90
     chat_history_limit: int = 20
     chat_max_tool_rounds: int = 4
+    chat_checkpoint_path: str = "data/chat_checkpoints.sqlite"
 
     @property
     def cors_origins_list(self) -> list[str]:

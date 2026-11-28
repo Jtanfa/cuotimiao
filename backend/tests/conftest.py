@@ -1,10 +1,14 @@
 import os
+import tempfile
 
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["IP_ALLOWLIST_ENABLED"] = "false"
 os.environ["RECOGNITION_PROVIDER"] = "mock"
 os.environ["RECOGNITION_DELAY_MS"] = "0"
 os.environ["CHAT_PROVIDER"] = "mock"
+os.environ["CHAT_CHECKPOINT_PATH"] = os.path.join(
+    tempfile.mkdtemp(prefix="cuotimiao-chat-"), "checkpoints.sqlite"
+)
 os.environ["APP_TIMEZONE"] = "Asia/Shanghai"
 os.environ["DEEPSEEK_API_KEY"] = ""
 

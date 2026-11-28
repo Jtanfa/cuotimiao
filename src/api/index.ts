@@ -96,11 +96,46 @@ export interface ChatToolTraceDto {
   status: "done";
 }
 
+export interface ChatMistakeCardDto {
+  id: number;
+  subjectId: number;
+  subject: string;
+  chapter: string;
+  topic: string;
+  stem: string;
+  type: "short" | "choice" | "composite";
+  understood: boolean;
+}
+
+export interface ChatMistakeDraftDto {
+  subjectId: number | null;
+  subject: string;
+  chapterId: number | null;
+  chapter: string;
+  createChapter: boolean;
+  topic: string;
+  stem: string;
+  type: "short" | "choice" | "composite";
+  options: string[];
+  subQuestions: SubQuestion[];
+  myAnswer: string;
+  correctAnswer: string;
+  analysis: string;
+}
+
+export interface ChatPendingActionDto {
+  kind: "create_mistake";
+  status: "pending" | "approved" | "canceled";
+  draft: ChatMistakeDraftDto;
+}
+
 export interface ChatMessageDto {
   id: number;
   role: "user" | "assistant";
   text: string;
   tools: ChatToolTraceDto[];
+  cards?: ChatMistakeCardDto[];
+  pendingAction?: ChatPendingActionDto | null;
   createdAt: string;
 }
 
@@ -230,6 +265,10 @@ export const api = {
     return toMistake(await request<MistakeDto>(`/mistakes/${id}`));
   },
 
+  async deleteMistake(id: number): Promise<{ id: number }> {
+    return request<{ id: number }>(`/mistakes/${id}`, { method: "DELETE" });
+  },
+
   async createMistake(payload: NewMistakePayload): Promise<Mistake> {
     return toMistake(
       await request<MistakeDto>("/mistakes", { method: "POST", body: payload }),
@@ -336,6 +375,16 @@ export const api = {
     payload: { text: string; subjectId?: number | null },
   ): Promise<ChatSendDto> {
     return request<ChatSendDto>(`/chat/sessions/${id}/messages`, {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  async resumeChatMessage(
+    id: number,
+    payload: { approved: boolean; draft?: Record<string, unknown> },
+  ): Promise<ChatSendDto> {
+    return request<ChatSendDto>(`/chat/sessions/${id}/resume`, {
       method: "POST",
       body: payload,
     });

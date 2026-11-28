@@ -12,6 +12,7 @@ Python + FastAPI + PostgreSQL 16 + pgvector。
 - Alembic
 - PostgreSQL 16
 - pgvector（首个 migration 启用，后续做错题向量用）
+- LangGraph（Agent 编排与人工确认）
 - pytest
 
 ## 目录
@@ -80,6 +81,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 - 识别超时 `13002`
 - 聊天会话不存在 `15001`
 - 聊天超时 `15004`
+- 聊天没有待确认操作 `15006`
 - 服务器错误 `50000`
 
 成功、参数错误、未授权、冲突等仍使用对应 HTTP 状态码；前端以 `code === 0` 判断成功。
@@ -235,6 +237,7 @@ GET    /api/v1/chat/sessions/{id}
 PATCH  /api/v1/chat/sessions/{id}
 DELETE /api/v1/chat/sessions/{id}
 POST   /api/v1/chat/sessions/{id}/messages
+POST   /api/v1/chat/sessions/{id}/resume
 ```
 
 发送消息：
@@ -266,10 +269,66 @@ POST   /api/v1/chat/sessions/{id}/messages
     "text": "……",
     "tools": [
       { "name": "get_stats", "label": "读取统计", "detail": "会计 · 待复习 1 道", "status": "done" }
-    ]
+    ],
+    "cards": [
+      {
+        "id": 4,
+        "subjectId": 1,
+        "subject": "会计",
+        "chapter": "合并报表",
+        "topic": "合并报表",
+        "stem": "一个公园",
+        "type": "composite",
+        "understood": false
+      }
+    ],
+    "pendingAction": null
   }
 }
 ```
+
+`cards` 是本次工具检索到的错题，前端渲染成题卡并支持「查看详情」跳到错题详情页。历史消息里引用的错题如果被删除，前端会提示失效。
+
+### 人工确认录入
+
+`create_mistake` 工具用 LangGraph 的 `interrupt` 做人工确认：模型整理好题目后不会直接写入，而是返回 `pendingAction`。
+
+```json
+{
+  "kind": "create_mistake",
+  "status": "pending",
+  "draft": {
+    "subjectId": 1,
+    "subject": "会计",
+    "chapterId": 1,
+    "chapter": "合并报表",
+    "createChapter": false,
+    "topic": "合并报表",
+    "stem": "……",
+    "type": "short",
+    "options": [],
+    "subQuestions": [],
+    "myAnswer": "……",
+    "correctAnswer": "……",
+    "analysis": "……"
+  }
+}
+```
+
+用户确认或取消：
+
+```http
+POST /api/v1/chat/sessions/{id}/resume
+```
+
+```json
+{ "approved": true }
+```
+
+- `approved=true` 才真正创建错题；`approved=false` 只结束这次录入。
+- 可以在 `draft` 里传修改后的字段，后端会重新校验。
+- 会话重新加载时，历史消息的 `pendingAction.status` 会变成 `approved` 或 `canceled`。
+- 检查点保存在 `CHAT_CHECKPOINT_PATH`（默认 `data/chat_checkpoints.sqlite`），服务重启后仍能继续确认。
 
 Agent 会根据问题自动调用工具：
 
@@ -279,6 +338,7 @@ Agent 会根据问题自动调用工具：
 | `get_stats` | 查询科目 / 章节统计 |
 | `search_mistakes` | 按科目、章节、关键词、掌握状态检索错题 |
 | `get_mistake_detail` | 读取一道错题的完整内容 |
+| `create_mistake` | 整理并录入错题，必须经过用户确认 |
 
 聊天配置：
 
@@ -289,8 +349,11 @@ DEEPSEEK_CHAT_THINKING=false
 CHAT_TIMEOUT_SECONDS=90
 CHAT_HISTORY_LIMIT=20
 CHAT_MAX_TOOL_ROUNDS=4
+CHAT_CHECKPOINT_PATH=data/chat_checkpoints.sqlite
 ```
 
+- Agent 调用由 LangGraph `StateGraph` 编排：模型 → 工具 → 模型，循环直到给出最终回答。
+- 录入工具会触发 `interrupt`，把草稿返回给前端；用户确认后从检查点恢复。
 - 复用 `DEEPSEEK_API_KEY`，与识别共用同一个 Key。
 - `CHAT_PROVIDER=mock` 或没有配置 Key 时，使用本地模拟回复，方便开发。
 - 每个会话最多带最近 `CHAT_HISTORY_LIMIT` 条消息作为上下文。

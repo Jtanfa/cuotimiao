@@ -16,7 +16,7 @@ import type {
   TargetSelection,
 } from "./data/types";
 import { ApiError } from "./api/client";
-import { api } from "./api";
+import { api, type ChatMistakeCardDto } from "./api";
 import {
   presetRange,
   type DateRange,
@@ -62,8 +62,9 @@ let filterSeq = 0;
 function nextFilter(
   chapterId = 0,
   range: DateRange | null = null,
+  detailId: number | null = null,
 ): PanelFilterRequest {
-  return { chapterId, range, nonce: ++filterSeq };
+  return { chapterId, range, detailId, nonce: ++filterSeq };
 }
 const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
@@ -283,6 +284,30 @@ function onAnalysisJump(payload: {
     archiveFilter.value = nextFilter(payload.chapterId, null);
     void loadMistakes(archiveSubjectId.value, true);
     activePanel.value = "archive";
+  }
+  setMood("happy", 1200);
+}
+
+/** 从聊天里的错题卡片打开详情：先加载该科目，再按掌握状态跳到错题本或归档 */
+async function onChatDetail(card: ChatMistakeCardDto) {
+  hideHint();
+  await loadMistakes(card.subjectId, true);
+  const exists = (subjectStore.mistakes[card.subjectId] ?? []).some(
+    (item) => item.id === card.id,
+  );
+  if (!exists) {
+    setMood("confused", 1600);
+    say("这道错题已经删除了，历史对话里的卡片就不能再打开啦～", 3600);
+    return;
+  }
+  if (card.understood) {
+    archiveSubjectId.value = card.subjectId;
+    archiveFilter.value = nextFilter(0, null, card.id);
+    activePanel.value = "archive";
+  } else {
+    bookSubjectId.value = card.subjectId;
+    bookFilter.value = nextFilter(0, null, card.id);
+    activePanel.value = "book";
   }
   setMood("happy", 1200);
 }
@@ -694,6 +719,7 @@ onBeforeUnmount(() => {
     :subject="subjectId"
     @close="closeChat"
     @mood="onChatMood"
+    @detail="onChatDetail"
   />
 
   <MistakeBookPanel

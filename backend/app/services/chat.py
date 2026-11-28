@@ -2,9 +2,18 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+import operator
+import os
+import sqlite3
+import threading
+from dataclasses import dataclass
+from typing import Annotated, Any, TypedDict
+from uuid import uuid4
 
 import httpx
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -12,8 +21,13 @@ from app.core.config import Settings, get_settings
 from app.core.errors import BusinessError
 from app.core.time import format_local, local_today, now_utc
 from app.models import Chapter, ChatMessage, ChatSession, Mistake, Subject
+from app.question import clean_option_text, option_keys
 from app.schemas import (
     ChatMessageOut,
+    ChatMistakeCardOut,
+    ChatMistakeDraftOut,
+    ChatPendingActionOut,
+    ChatResumeIn,
     ChatSendIn,
     ChatSendOut,
     ChatSessionCreate,
@@ -21,6 +35,8 @@ from app.schemas import (
     ChatSessionOut,
     ChatSessionUpdate,
     ChatToolTraceOut,
+    MistakeCreate,
+    SubQuestionIn,
 )
 from app.services import mistakes as mistake_service
 from app.services import stats as stats_service
@@ -33,13 +49,20 @@ FALLBACK_REPLY = "我这边没组织好语言，换个问法再问我一次吧�
 
 SYSTEM_PROMPT = (
     "你是「错题喵」，一只住在用户桌面上的错题本助手，性格温和、有点可爱，但回答要务实。\n"
-    "你可以调用工具查询用户的科目、章节、错题、统计和题目详情。"
+    "你可以调用工具查询用户的科目、章节、错题、统计和题目详情，也可以帮用户录入错题。"
     "工具返回的数据是唯一事实来源，绝对不要编造不存在的错题、统计或章节。\n"
     "回答使用简体中文，简洁、口语化，可以用少量 Markdown 列表。"
     "不要一次倾倒太多题目，先给结论，再给 1~3 个最相关的例子。\n"
     "如果用户问复习计划，结合待复习数量、章节分布和已掌握情况给出可执行的建议。\n"
     "如果用户问某道题，先用工具找到它，再结合题干、我的答案、正确答案和题目解析讲解。\n"
     "如果工具没有查到数据，就如实说明，并建议用户先录入错题。\n"
+    "当用户想录入错题时，先通过对话补齐科目、章节、题干、我的答案、正确答案；"
+    "选择题还要选项，综合题还要每个小问的题干、答案和解析。信息不全就先追问，不要猜。"
+    "错题的特点就是我的答案和正确答案不一致，这是正常的，不要因为两个答案不同就停下来追问，"
+    "也不要让用户在聊天里再确认一次；信息齐全后直接调用 create_mistake，系统会弹出确认卡片，"
+    "只有用户确认后才会真正写入。"
+    "用户明确给出题型时按用户的题型录入；简答题答案即使是字母也按原文保存，不要擅自改成选择题。"
+    "工具返回 status=created 时，说明用户已经确认并录入成功，直接告诉用户结果，不要再要求确认。"
     "不要输出工具调用的原始 JSON，也不要说“根据工具返回”这类话。"
 )
 
@@ -131,6 +154,77 @@ CHAT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_mistake",
+            "description": (
+                "把一道错题录入错题本。只有在题干、我的答案、正确答案都明确后才调用；"
+                "选择题还需要选项和字母答案，综合题需要每个小问的题干、答案和解析。"
+                "调用后系统会先把整理结果交给用户确认，用户确认后才真正写入。"
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "subjectName": {
+                        "type": "string",
+                        "description": "科目名称。不传则使用用户当前选中的科目。",
+                    },
+                    "chapterName": {
+                        "type": "string",
+                        "description": "章节名称。不存在时会先请用户确认，确认后自动创建。",
+                    },
+                    "topic": {
+                        "type": "string",
+                        "description": "知识点 / 题目主题，可选，默认使用章节名。",
+                    },
+                    "stem": {
+                        "type": "string",
+                        "description": "题干。综合题填共用材料 / 题干。",
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": ["short", "choice", "composite"],
+                        "description": "short=简答题，choice=选择题，composite=综合题。",
+                    },
+                    "options": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "选择题选项，按 A/B/C/D 顺序，不要带字母前缀。",
+                    },
+                    "myAnswer": {
+                        "type": "string",
+                        "description": "我的答案。选择题用字母，如 AC；综合题留空。",
+                    },
+                    "correctAnswer": {
+                        "type": "string",
+                        "description": "正确答案。选择题用字母，如 AC；综合题留空。",
+                    },
+                    "analysis": {
+                        "type": "string",
+                        "description": "题目解析，可选。综合题留空，解析写在每个小问里。",
+                    },
+                    "subQuestions": {
+                        "type": "array",
+                        "description": "综合题的小问列表。",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "stem": {"type": "string"},
+                                "myAnswer": {"type": "string"},
+                                "correctAnswer": {"type": "string"},
+                                "analysis": {"type": "string"},
+                            },
+                            "required": ["stem", "myAnswer", "correctAnswer", "analysis"],
+                        },
+                    },
+                },
+                "required": ["stem", "type"],
+            },
+        },
+    },
 ]
 
 TOOL_LABELS = {
@@ -138,6 +232,7 @@ TOOL_LABELS = {
     "get_stats": "读取统计",
     "search_mistakes": "检索错题",
     "get_mistake_detail": "调出错题详情",
+    "create_mistake": "录入错题",
 }
 
 
@@ -156,11 +251,29 @@ def _message_out(message: ChatMessage) -> ChatMessageOut:
         for item in (message.tools or [])
         if isinstance(item, dict)
     ]
+    meta = message.meta or {}
+    cards = [
+        ChatMistakeCardOut(**item)
+        for item in (meta.get("cards") or [])
+        if isinstance(item, dict) and item.get("id")
+    ]
+    pending_raw = meta.get("pending")
+    pending = None
+    if isinstance(pending_raw, dict):
+        draft_raw = pending_raw.get("draft")
+        if isinstance(draft_raw, dict):
+            pending = ChatPendingActionOut(
+                kind=str(pending_raw.get("kind") or "create_mistake"),
+                status=str(pending_raw.get("status") or "pending"),
+                draft=ChatMistakeDraftOut(**draft_raw),
+            )
     return ChatMessageOut(
         id=message.id,
         role="assistant" if message.role == "assistant" else "user",
         text=message.content or "",
         tools=tools,
+        cards=cards,
+        pendingAction=pending,
         createdAt=format_local(message.created_at) or "",
     )
 
@@ -246,6 +359,11 @@ def update_session(db: Session, session_id: int, payload: ChatSessionUpdate) -> 
 def delete_session(db: Session, session_id: int) -> int:
     session = _get_session_model(db, session_id)
     now = now_utc()
+    for message in session.messages:
+        meta = message.meta or {}
+        pending = meta.get("pending")
+        if isinstance(pending, dict) and pending.get("threadId"):
+            _delete_thread(get_settings(), str(pending["threadId"]))
     session.is_deleted = True
     session.deleted_at = now
     session.updated_at = now
@@ -462,7 +580,9 @@ def _tool_search_mistakes(
     data = [
         {
             "id": item.id,
+            "subjectId": item.subject_id,
             "subject": item.subject.name,
+            "chapterId": item.chapter_id,
             "chapter": item.chapter.name,
             "topic": item.topic,
             "type": item.type,
@@ -625,11 +745,11 @@ def _chat_completion(
 
 def _clean_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     cleaned = []
-    for call in tool_calls:
+    for index, call in enumerate(tool_calls):
         function = call.get("function") or {}
         cleaned.append(
             {
-                "id": call.get("id") or "",
+                "id": call.get("id") or f"call_{index}",
                 "type": "function",
                 "function": {
                     "name": function.get("name") or "",
@@ -648,66 +768,650 @@ def _system_prompt(subject_name: str | None) -> str:
     return (
         f"{SYSTEM_PROMPT}\n"
         f"今天是 {local_today().isoformat()}。{context}\n"
-        "可用的工具：list_subjects、get_stats、search_mistakes、get_mistake_detail。"
+        "可用的工具：list_subjects、get_stats、search_mistakes、get_mistake_detail、create_mistake。"
     )
 
 
-def _run_deepseek_agent(
+class AgentState(TypedDict, total=False):
+    """LangGraph 里保存一轮对话的消息、工具轨迹和待确认草稿。"""
+
+    messages: Annotated[list[dict[str, Any]], operator.add]
+    traces: Annotated[list[dict[str, Any]], operator.add]
+    cards: Annotated[list[dict[str, Any]], operator.add]
+    pending_calls: list[dict[str, Any]]
+    call_index: int
+    rounds: int
+
+
+@dataclass
+class PreparedCreate:
+    subject: Subject | None
+    chapter: Chapter | None
+    chapter_name: str
+    create_chapter: bool
+    draft: dict[str, Any]
+    error: str = ""
+
+
+@dataclass
+class AgentRun:
+    text: str
+    traces: list[ChatToolTraceOut]
+    cards: list[dict[str, Any]]
+    pending: dict[str, Any] | None = None
+
+
+_checkpointer_lock = threading.Lock()
+_checkpointer: SqliteSaver | None = None
+_checkpointer_path: str | None = None
+_graph_lock = threading.RLock()
+
+
+def _get_checkpointer(settings: Settings) -> SqliteSaver:
+    global _checkpointer, _checkpointer_path
+    path = settings.chat_checkpoint_path or "data/chat_checkpoints.sqlite"
+    with _checkpointer_lock:
+        if _checkpointer is not None and _checkpointer_path == path:
+            return _checkpointer
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        connection = sqlite3.connect(path, check_same_thread=False, timeout=30)
+        _checkpointer = SqliteSaver(connection)
+        _checkpointer_path = path
+        return _checkpointer
+
+
+def _delete_thread(settings: Settings, thread_id: str) -> None:
+    try:
+        with _graph_lock:
+            _get_checkpointer(settings).delete_thread(thread_id)
+    except Exception:
+        logger.warning("清理聊天检查点失败：%s", thread_id, exc_info=True)
+
+
+def _parse_tool_args(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        args = json.loads(raw) if raw else {}
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def _card_from_data(data: Any) -> dict[str, Any] | None:
+    if not isinstance(data, dict):
+        return None
+    try:
+        mistake_id = int(data.get("id"))
+        subject_id = int(data.get("subjectId"))
+    except (TypeError, ValueError):
+        return None
+    return {
+        "id": mistake_id,
+        "subjectId": subject_id,
+        "subject": str(data.get("subject") or ""),
+        "chapter": str(data.get("chapter") or ""),
+        "topic": str(data.get("topic") or ""),
+        "stem": _clip(str(data.get("stem") or ""), 120),
+        "type": str(data.get("type") or "short"),
+        "understood": bool(data.get("understood")),
+    }
+
+
+def _cards_from_tool(name: str, result: Any) -> list[dict[str, Any]]:
+    if name == "search_mistakes" and isinstance(result, list):
+        return [card for item in result if (card := _card_from_data(item))]
+    if name == "get_mistake_detail":
+        card = _card_from_data(result)
+        return [card] if card else []
+    return []
+
+
+def _prepare_create_mistake(
+    db: Session, session: ChatSession, args: dict[str, Any]
+) -> PreparedCreate:
+    """校验模型整理的题目；信息不全时返回可读的错误，让模型继续追问。"""
+    subject = _resolve_subject(db, args.get("subjectName")) or _default_subject(db, session)
+    chapter_name = str(args.get("chapterName") or "").strip()
+
+    def fail(message: str) -> PreparedCreate:
+        return PreparedCreate(
+            subject=subject,
+            chapter=None,
+            chapter_name=chapter_name,
+            create_chapter=False,
+            draft={},
+            error=message,
+        )
+
+    if not subject:
+        return fail("没有找到科目，请先告诉我要录入哪个科目。")
+
+    chapter = _resolve_chapter(db, subject, chapter_name) if chapter_name else None
+    create_chapter = False
+    if not chapter:
+        if chapter_name:
+            if len(chapter_name) > 12:
+                return fail("章节名称最多 12 个字，请换一个短一点的章节名。")
+            create_chapter = True
+        else:
+            chapters = db.scalars(
+                select(Chapter)
+                .where(
+                    Chapter.subject_id == subject.id,
+                    Chapter.is_deleted.is_(False),
+                )
+                .order_by(Chapter.sort_order, Chapter.id)
+            ).all()
+            if len(chapters) == 1:
+                chapter = chapters[0]
+                chapter_name = chapter.name
+            elif chapters:
+                names = "、".join(item.name for item in chapters[:8])
+                return fail(f"请先确认章节：「{subject.name}」下有 {names}。")
+            else:
+                return fail(f"「{subject.name}」还没有章节，请先给章节起个名字。")
+    if chapter:
+        chapter_name = chapter.name
+
+    stem = str(args.get("stem") or "").strip()
+    if not stem:
+        return fail("还缺题干，请把题目内容发给我。")
+
+    type_value = str(args.get("type") or "short").strip().lower()
+    if type_value not in {"short", "choice", "composite"}:
+        return fail("题型只能是简答题、选择题或综合题。")
+
+    options = [
+        clean_option_text(str(item))
+        for item in (args.get("options") or [])
+        if item is not None and str(item).strip()
+    ]
+    my_answer = str(args.get("myAnswer") or "").strip()
+    correct_answer = str(args.get("correctAnswer") or "").strip()
+    analysis = str(args.get("analysis") or "").strip()
+    topic = str(args.get("topic") or "").strip() or chapter_name or "未分类"
+
+    sub_questions: list[dict[str, str]] = []
+    if type_value == "composite":
+        for item in args.get("subQuestions") or []:
+            if not isinstance(item, dict):
+                continue
+            sub = {
+                "stem": str(item.get("stem") or "").strip(),
+                "myAnswer": str(item.get("myAnswer") or "").strip(),
+                "correctAnswer": str(item.get("correctAnswer") or "").strip(),
+                "analysis": str(item.get("analysis") or "").strip(),
+            }
+            if any(sub.values()):
+                sub_questions.append(sub)
+        if not sub_questions:
+            return fail("综合题还需要每个小问的题干、我的答案、正确答案和解析。")
+        for index, item in enumerate(sub_questions, start=1):
+            if not item["stem"]:
+                return fail(f"第 {index} 个小问还缺题干。")
+            if not item["myAnswer"]:
+                return fail(f"第 {index} 个小问还缺我的答案。")
+            if not item["correctAnswer"]:
+                return fail(f"第 {index} 个小问还缺正确答案。")
+            if not item["analysis"]:
+                return fail(f"第 {index} 个小问还缺题目解析。")
+        my_answer = ""
+        correct_answer = ""
+        analysis = ""
+    elif type_value == "choice":
+        if len(options) < 2:
+            return fail("选择题至少需要 2 个选项。")
+        my_keys = option_keys(my_answer, options)
+        correct_keys = option_keys(correct_answer, options)
+        if not my_keys:
+            return fail("选择题的「我的答案」请用选项字母，例如 AC。")
+        if not correct_keys:
+            return fail("选择题的「正确答案」请用选项字母，例如 AC。")
+        my_answer = "".join(my_keys)
+        correct_answer = "".join(correct_keys)
+    else:
+        if not my_answer:
+            return fail("还缺「我的答案」，请把当时写的答案发给我。")
+        if not correct_answer:
+            return fail("还缺「正确答案」，请把正确答案发给我。")
+        options = []
+
+    draft = {
+        "subjectId": subject.id,
+        "subject": subject.name,
+        "chapterId": chapter.id if chapter else None,
+        "chapter": chapter_name,
+        "createChapter": create_chapter,
+        "topic": topic,
+        "stem": stem,
+        "type": type_value,
+        "options": options,
+        "subQuestions": sub_questions,
+        "myAnswer": my_answer,
+        "correctAnswer": correct_answer,
+        "analysis": analysis,
+    }
+    return PreparedCreate(
+        subject=subject,
+        chapter=chapter,
+        chapter_name=chapter_name,
+        create_chapter=create_chapter,
+        draft=draft,
+    )
+
+
+def _commit_create_mistake(
+    db: Session,
+    session: ChatSession,
+    prepared: PreparedCreate,
+    override: dict[str, Any] | None = None,
+) -> tuple[Any, ChatToolTraceOut, list[dict[str, Any]]]:
+    args = {
+        "subjectName": prepared.subject.name if prepared.subject else "",
+        "chapterName": prepared.chapter_name,
+        "topic": prepared.draft.get("topic"),
+        "stem": prepared.draft.get("stem"),
+        "type": prepared.draft.get("type"),
+        "options": prepared.draft.get("options"),
+        "myAnswer": prepared.draft.get("myAnswer"),
+        "correctAnswer": prepared.draft.get("correctAnswer"),
+        "analysis": prepared.draft.get("analysis"),
+        "subQuestions": prepared.draft.get("subQuestions"),
+    }
+    if isinstance(override, dict):
+        for key in (
+            "subjectName",
+            "chapterName",
+            "topic",
+            "stem",
+            "type",
+            "options",
+            "subQuestions",
+            "myAnswer",
+            "correctAnswer",
+            "analysis",
+        ):
+            if key in override and override[key] is not None:
+                args[key] = override[key]
+
+    prepared = _prepare_create_mistake(db, session, args)
+
+    def failed(message: str) -> tuple[Any, ChatToolTraceOut, list[dict[str, Any]]]:
+        return (
+            {"error": message},
+            ChatToolTraceOut(
+                name="create_mistake",
+                label=TOOL_LABELS["create_mistake"],
+                detail="信息还不完整",
+            ),
+            [],
+        )
+
+    if prepared.error or prepared.subject is None:
+        return failed(prepared.error or "录入信息不完整")
+
+    chapter_id = prepared.chapter.id if prepared.chapter else None
+    if prepared.create_chapter:
+        created_chapter = subject_service.create_chapter(
+            db, prepared.subject.id, prepared.chapter_name
+        )
+        chapter_id = created_chapter.id
+    if not chapter_id:
+        return failed("没有找到可用的章节，请重新告诉我要录入哪个章节。")
+
+    payload = MistakeCreate(
+        subjectId=prepared.subject.id,
+        chapterId=chapter_id,
+        topic=prepared.draft.get("topic") or "",
+        stem=prepared.draft.get("stem") or "",
+        type=prepared.draft.get("type") or "short",
+        options=prepared.draft.get("options") or [],
+        subQuestions=[SubQuestionIn(**item) for item in prepared.draft.get("subQuestions") or []],
+        myAnswer=prepared.draft.get("myAnswer") or "",
+        correctAnswer=prepared.draft.get("correctAnswer") or "",
+        analysis=prepared.draft.get("analysis") or "",
+    )
+    try:
+        created = mistake_service.create_mistake(db, payload)
+    except BusinessError as exc:
+        return failed(exc.msg)
+
+    card = _card_from_data(created.model_dump())
+    result = {
+        "status": "created",
+        "message": (
+            "用户已经确认录入，这道错题已经成功写入错题本。"
+            "请直接告诉用户录入成功，不要再要求确认；可以提示用户点卡片查看详情。"
+        ),
+        "mistake": {
+            "id": created.id,
+            "subject": created.subject,
+            "chapter": created.chapter,
+            "topic": created.topic,
+            "stem": _clip(created.stem, 160),
+        },
+    }
+    return (
+        result,
+        ChatToolTraceOut(
+            name="create_mistake",
+            label=TOOL_LABELS["create_mistake"],
+            detail=f"#{created.id} · {created.topic}",
+        ),
+        [card] if card else [],
+    )
+
+
+def _build_agent_graph(
+    db: Session,
+    settings: Settings,
+    session: ChatSession,
+):
+    max_rounds = max(1, settings.chat_max_tool_rounds)
+
+    def agent_node(state: AgentState) -> dict[str, Any]:
+        rounds = int(state.get("rounds") or 0)
+        use_tools = rounds < max_rounds
+        message = _chat_completion(
+            settings,
+            list(state.get("messages") or []),
+            CHAT_TOOLS if use_tools else None,
+        )
+        content = _content_text(message.get("content"))
+        raw_calls = message.get("tool_calls") or []
+        calls = _clean_tool_calls(raw_calls) if use_tools and raw_calls else []
+        if calls:
+            return {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": content,
+                        "tool_calls": calls,
+                    }
+                ],
+                "pending_calls": calls,
+                "call_index": 0,
+                "rounds": rounds + 1,
+            }
+        return {
+            "messages": [{"role": "assistant", "content": content or FALLBACK_REPLY}],
+            "pending_calls": [],
+            "call_index": 0,
+            "rounds": rounds + 1,
+        }
+
+    def agent_route(state: AgentState) -> str:
+        calls = state.get("pending_calls") or []
+        index = int(state.get("call_index") or 0)
+        return "tool" if index < len(calls) else END
+
+    def tool_node(state: AgentState) -> dict[str, Any]:
+        calls = state.get("pending_calls") or []
+        index = int(state.get("call_index") or 0)
+        if index >= len(calls):
+            return {"call_index": index}
+
+        call = calls[index]
+        function = call.get("function") or {}
+        name = str(function.get("name") or "")
+        args = _parse_tool_args(function.get("arguments"))
+        cards: list[dict[str, Any]] = []
+
+        if name == "create_mistake":
+            prepared = _prepare_create_mistake(db, session, args)
+            if prepared.error:
+                result: Any = {"error": prepared.error}
+                trace = ChatToolTraceOut(
+                    name="create_mistake",
+                    label=TOOL_LABELS["create_mistake"],
+                    detail=_clip(prepared.error, 28),
+                )
+            else:
+                decision = interrupt({"kind": "create_mistake", "draft": prepared.draft})
+                approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
+                if approved:
+                    override = decision.get("draft") if isinstance(decision, dict) else None
+                    result, trace, cards = _commit_create_mistake(
+                        db, session, prepared, override
+                    )
+                else:
+                    result = {
+                        "status": "canceled",
+                        "message": "用户取消了这次录入。请直接确认已取消，不要再次调用 create_mistake。",
+                    }
+                    trace = ChatToolTraceOut(
+                        name="create_mistake",
+                        label=TOOL_LABELS["create_mistake"],
+                        detail="用户取消",
+                    )
+        else:
+            result, trace = _execute_tool(db, name, args, session)
+            cards = _cards_from_tool(name, result)
+
+        update: dict[str, Any] = {
+            "messages": [
+                {
+                    "role": "tool",
+                    "tool_call_id": call.get("id") or f"call_{index}",
+                    "name": name,
+                    "content": json.dumps(result, ensure_ascii=False, default=str),
+                }
+            ],
+            "traces": [trace.model_dump()],
+            "call_index": index + 1,
+        }
+        if cards:
+            update["cards"] = cards
+        return update
+
+    def tool_route(state: AgentState) -> str:
+        calls = state.get("pending_calls") or []
+        index = int(state.get("call_index") or 0)
+        return "tool" if index < len(calls) else "agent"
+
+    graph = StateGraph(AgentState)
+    graph.add_node("agent", agent_node)
+    graph.add_node("tool", tool_node)
+    graph.add_edge(START, "agent")
+    graph.add_conditional_edges("agent", agent_route, {"tool": "tool", END: END})
+    graph.add_conditional_edges("tool", tool_route, {"tool": "tool", "agent": "agent"})
+    return graph.compile(checkpointer=_get_checkpointer(settings))
+
+
+def _traces_from_state(state: dict[str, Any]) -> list[ChatToolTraceOut]:
+    traces: list[ChatToolTraceOut] = []
+    for item in state.get("traces") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            traces.append(ChatToolTraceOut(**item))
+        except TypeError:
+            continue
+    return traces
+
+
+def _cards_from_state(state: dict[str, Any]) -> list[dict[str, Any]]:
+    cards: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for item in state.get("cards") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        try:
+            mistake_id = int(item["id"])
+        except (TypeError, ValueError):
+            continue
+        if mistake_id in seen:
+            continue
+        seen.add(mistake_id)
+        cards.append(item)
+    return cards
+
+
+def _last_assistant_text(messages: list[dict[str, Any]], final_only: bool) -> str:
+    last_assistant = next(
+        (item for item in reversed(messages) if item.get("role") == "assistant"),
+        None,
+    )
+    if not last_assistant:
+        return ""
+    if final_only and last_assistant.get("tool_calls"):
+        return ""
+    return _content_text(last_assistant.get("content"))
+
+
+def _agent_result(
+    state: dict[str, Any],
+    result: dict[str, Any],
+    thread_id: str,
+    settings: Settings,
+) -> AgentRun:
+    traces = _traces_from_state(state)
+    cards = _cards_from_state(state)
+    messages = list(state.get("messages") or [])
+    interrupts = result.get("__interrupt__") or []
+    if interrupts:
+        payload = interrupts[0].value if hasattr(interrupts[0], "value") else interrupts[0]
+        if not isinstance(payload, dict):
+            payload = {}
+        pending = {
+            "kind": "create_mistake",
+            "status": "pending",
+            "draft": payload.get("draft") or {},
+            "threadId": thread_id,
+        }
+        draft = pending["draft"] if isinstance(pending["draft"], dict) else {}
+        scope = " · ".join(
+            item
+            for item in (str(draft.get("subject") or ""), str(draft.get("chapter") or ""))
+            if item
+        )
+        traces.append(
+            ChatToolTraceOut(
+                name="create_mistake",
+                label=TOOL_LABELS["create_mistake"],
+                detail=scope or "等待确认",
+            )
+        )
+        preamble = _last_assistant_text(messages, final_only=False)
+        return AgentRun(
+            text=preamble or "我整理好了这道题，确认后我就录入错题本。",
+            traces=traces,
+            cards=cards,
+            pending=pending,
+        )
+
+    text = _last_assistant_text(messages, final_only=True) or FALLBACK_REPLY
+    _delete_thread(settings, thread_id)
+    return AgentRun(text=text, traces=traces, cards=cards, pending=None)
+
+
+def _run_langgraph_agent(
     db: Session,
     settings: Settings,
     session: ChatSession,
     subject_name: str | None,
     history: list[ChatMessage],
     text: str,
-) -> tuple[str, list[ChatToolTraceOut]]:
+) -> AgentRun:
     messages: list[dict[str, Any]] = [{"role": "system", "content": _system_prompt(subject_name)}]
     for item in history:
         if item.role in {"user", "assistant"} and item.content:
             messages.append({"role": item.role, "content": item.content})
     messages.append({"role": "user", "content": text})
 
-    traces: list[ChatToolTraceOut] = []
-    rounds = max(1, settings.chat_max_tool_rounds)
+    thread_id = uuid4().hex
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": max(20, settings.chat_max_tool_rounds * 4 + 10),
+    }
+    graph = _build_agent_graph(db, settings, session)
+    with _graph_lock:
+        result = graph.invoke({"messages": messages}, config)
+        state = graph.get_state(config).values
+    return _agent_result(dict(state), result, thread_id, settings)
 
-    for _ in range(rounds):
-        message = _chat_completion(settings, messages, CHAT_TOOLS)
-        tool_calls = message.get("tool_calls") or []
-        if not tool_calls:
-            content = _content_text(message.get("content"))
-            return content or FALLBACK_REPLY, traces
 
-        clean_calls = _clean_tool_calls(tool_calls)
-        messages.append(
-            {
-                "role": "assistant",
-                "content": _content_text(message.get("content")),
-                "tool_calls": clean_calls,
-            }
-        )
-        for call in clean_calls:
-            name = call["function"]["name"]
-            raw_args = call["function"]["arguments"]
-            try:
-                args = json.loads(raw_args) if raw_args else {}
-                if not isinstance(args, dict):
-                    args = {}
-            except json.JSONDecodeError:
-                args = {}
-            result, trace = _execute_tool(db, name, args, session)
-            traces.append(trace)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call["id"],
-                    "name": name,
-                    "content": json.dumps(result, ensure_ascii=False, default=str),
-                }
-            )
+def resume_message(
+    db: Session,
+    session_id: int,
+    payload: ChatResumeIn,
+    settings: Settings | None = None,
+) -> ChatSendOut:
+    settings = settings or get_settings()
+    session = _get_session_model(db, session_id)
 
-    # 工具轮次用完，强制模型基于已有结果给出最终回答
-    message = _chat_completion(settings, messages, None)
-    content = _content_text(message.get("content"))
-    return content or FALLBACK_REPLY, traces
+    pending_message: ChatMessage | None = None
+    for item in reversed(_active_messages(session)):
+        meta = item.meta or {}
+        pending = meta.get("pending")
+        if (
+            item.role == "assistant"
+            and isinstance(pending, dict)
+            and pending.get("status") == "pending"
+        ):
+            pending_message = item
+            break
+    if not pending_message:
+        raise BusinessError(15006, "没有待确认的录入操作", 409)
+
+    meta = dict(pending_message.meta or {})
+    pending = dict(meta.get("pending") or {})
+    thread_id = str(pending.get("threadId") or "")
+    if not thread_id:
+        raise BusinessError(15006, "这条确认已经失效，请重新发起录入", 409)
+
+    decision: dict[str, Any] = {"approved": payload.approved}
+    if payload.draft is not None:
+        decision["draft"] = payload.draft.model_dump(exclude_unset=True)
+
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 60,
+    }
+    graph = _build_agent_graph(db, settings, session)
+    with _graph_lock:
+        result = graph.invoke(Command(resume=decision), config)
+        state = graph.get_state(config).values
+    run = _agent_result(dict(state), result, thread_id, settings)
+
+    now = now_utc()
+    pending["status"] = "approved" if payload.approved else "canceled"
+    meta["pending"] = pending
+    pending_message.meta = meta
+    pending_message.updated_at = now
+
+    user_message = ChatMessage(
+        session_id=session.id,
+        role="user",
+        content="确认录入这道题" if payload.approved else "取消录入",
+        tools=[],
+        meta={"kind": "confirm"},
+    )
+    assistant_meta: dict[str, Any] = {"cards": run.cards}
+    if run.pending:
+        assistant_meta["pending"] = run.pending
+    assistant_message = ChatMessage(
+        session_id=session.id,
+        role="assistant",
+        content=run.text,
+        tools=[item.model_dump() for item in run.traces],
+        meta=assistant_meta,
+    )
+    db.add_all([user_message, assistant_message])
+    session.updated_at = now
+    db.flush()
+    session.messages.extend([user_message, assistant_message])
+    db.commit()
+    db.refresh(session)
+
+    return ChatSendOut(
+        session=_session_out(session),
+        userMessage=_message_out(user_message),
+        assistantMessage=_message_out(assistant_message),
+    )
 
 
 def _mock_agent(db: Session, session: ChatSession, text: str) -> tuple[str, list[ChatToolTraceOut]]:
@@ -774,12 +1478,18 @@ def send_message(
     )
 
     provider = (settings.chat_provider or "deepseek").strip().lower()
+    cards: list[dict[str, Any]] = []
+    pending: dict[str, Any] | None = None
     if provider == "mock" or not settings.deepseek_api_key:
         reply, traces = _mock_agent(db, session, payload.text)
     elif provider == "deepseek":
-        reply, traces = _run_deepseek_agent(
+        run = _run_langgraph_agent(
             db, settings, session, subject_name, history, payload.text
         )
+        reply = run.text
+        traces = run.traces
+        cards = run.cards
+        pending = run.pending
     else:
         raise BusinessError(15003, f"不支持的聊天服务：{provider}", 500)
 
@@ -791,12 +1501,15 @@ def send_message(
         tools=[],
         meta={},
     )
+    assistant_meta: dict[str, Any] = {"cards": cards}
+    if pending:
+        assistant_meta["pending"] = pending
     assistant_message = ChatMessage(
         session_id=session.id,
         role="assistant",
         content=reply,
         tools=[item.model_dump() for item in traces],
-        meta={},
+        meta=assistant_meta,
     )
     db.add_all([user_message, assistant_message])
 

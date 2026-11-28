@@ -7,6 +7,7 @@ import {
 import { renderMarkdown } from "./markdown";
 import { useAnchoredPanel } from "../ui/useAnchoredPanel";
 import type { PetMood } from "../pet/lines";
+import type { ChatMistakeCardDto } from "../api";
 
 const props = defineProps<{
   open: boolean;
@@ -15,7 +16,11 @@ const props = defineProps<{
   subject: number;
 }>();
 
-const emit = defineEmits<{ close: []; mood: [mood: PetMood] }>();
+const emit = defineEmits<{
+  close: [];
+  mood: [mood: PetMood];
+  detail: [card: ChatMistakeCardDto];
+}>();
 
 const {
   conversations,
@@ -32,6 +37,7 @@ const {
   selectConversation,
   deleteConversation,
   send,
+  resume,
 } = useChatSessions((mood) => emit("mood", mood));
 
 const draft = ref("");
@@ -53,10 +59,15 @@ const hasUserMessage = computed(() =>
   messages.value.some((m) => m.role === "user"),
 );
 
+const hasPending = computed(() =>
+  messages.value.some((m) => m.pendingAction?.status === "pending"),
+);
+
 const statusText = computed(() => {
   if (activeStreaming.value) return "正在思考…";
   if (loadingMessages.value) return "正在加载…";
   if (listError.value) return "连接后端失败";
+  if (hasPending.value) return "等你确认录入";
   if (messages.value.length === 0) return "在线 · 随时可以问我";
   return "在线";
 });
@@ -115,6 +126,7 @@ async function removeConversation(id: string | number) {
 }
 
 function submit(preset?: string) {
+  if (hasPending.value) return;
   const text = (preset ?? draft.value).trim();
   if (!text || streaming.value) return;
   draft.value = "";
@@ -122,6 +134,27 @@ function submit(preset?: string) {
   void send(text, props.subject).then(() => {
     if (!drawerOpen.value) void nextTick(scrollToBottom);
   });
+}
+
+function openMistake(card: ChatMistakeCardDto) {
+  emit("detail", card);
+}
+
+function confirmPending(approved: boolean) {
+  if (streaming.value) return;
+  void resume(approved).then(() => {
+    if (!drawerOpen.value) void nextTick(scrollToBottom);
+  });
+}
+
+function pendingLabel(status: "pending" | "approved" | "canceled") {
+  if (status === "approved") return "已录入";
+  if (status === "canceled") return "已取消";
+  return "等待确认";
+}
+
+function optionLetter(index: number) {
+  return String.fromCharCode(65 + index);
 }
 
 function resizeInput() {
@@ -332,6 +365,109 @@ onBeforeUnmount(() => {
               <span class="md-body" v-html="renderMarkdown(m.text)" />
               <span v-if="isStreamingTail(m.id)" class="caret" />
             </div>
+
+            <div v-if="m.cards?.length" class="cards">
+              <article
+                v-for="card in m.cards"
+                :key="`card-${m.id}-${card.id}`"
+                class="chat-card"
+              >
+                <div class="chat-card-tags">
+                  <span class="chat-card-chapter">{{ card.chapter }}</span>
+                  <span class="chat-card-topic">{{ card.topic }}</span>
+                  <span class="chat-card-state" :class="{ done: card.understood }">
+                    {{ card.understood ? "已掌握" : "待巩固" }}
+                  </span>
+                </div>
+                <p class="chat-card-stem">{{ card.stem }}</p>
+                <button
+                  type="button"
+                  class="card-act"
+                  @click="openMistake(card)"
+                >
+                  查看详情 →
+                </button>
+              </article>
+            </div>
+
+            <div
+              v-if="m.pendingAction"
+              class="pending"
+              :class="m.pendingAction.status"
+            >
+              <div class="pending-head">
+                <strong>请确认这道错题</strong>
+                <span class="pending-state">
+                  {{ pendingLabel(m.pendingAction.status) }}
+                </span>
+              </div>
+              <div class="pending-tags">
+                <span class="chat-card-chapter">
+                  {{ m.pendingAction.draft.chapter }}
+                </span>
+                <span class="chat-card-topic">
+                  {{ m.pendingAction.draft.topic }}
+                </span>
+              </div>
+              <p class="pending-stem">{{ m.pendingAction.draft.stem }}</p>
+              <div
+                v-if="
+                  m.pendingAction.draft.type === 'choice' &&
+                  m.pendingAction.draft.options.length
+                "
+                class="pending-options"
+              >
+                <span
+                  v-for="(option, oi) in m.pendingAction.draft.options"
+                  :key="`pending-${m.id}-${oi}`"
+                >
+                  {{ optionLetter(oi) }}. {{ option }}
+                </span>
+              </div>
+              <div
+                v-if="m.pendingAction.draft.type === 'composite'"
+                class="pending-composite"
+              >
+                共 {{ m.pendingAction.draft.subQuestions.length }} 个小问，确认后会完整入库
+              </div>
+              <div v-else class="pending-answers">
+                <div>
+                  <span>我的答案</span>
+                  <p>{{ m.pendingAction.draft.myAnswer || "—" }}</p>
+                </div>
+                <div>
+                  <span>正确答案</span>
+                  <p>{{ m.pendingAction.draft.correctAnswer || "—" }}</p>
+                </div>
+              </div>
+              <p
+                v-if="m.pendingAction.draft.createChapter"
+                class="pending-hint"
+              >
+                章节「{{ m.pendingAction.draft.chapter }}」还不存在，确认后会自动创建
+              </p>
+              <div
+                v-if="m.pendingAction.status === 'pending'"
+                class="pending-actions"
+              >
+                <button
+                  type="button"
+                  class="pending-cancel"
+                  :disabled="streaming"
+                  @click="confirmPending(false)"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  class="pending-ok"
+                  :disabled="streaming"
+                  @click="confirmPending(true)"
+                >
+                  确认录入
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -359,7 +495,7 @@ onBeforeUnmount(() => {
           />
           <button
             class="send"
-            :disabled="!draft.trim() || streaming"
+            :disabled="!draft.trim() || streaming || hasPending"
             title="发送"
             @click="submit()"
           >
@@ -367,7 +503,13 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div class="foot-hint">Enter 发送 · Shift + Enter 换行</div>
+        <div class="foot-hint">
+          {{
+            hasPending
+              ? "先确认或取消上面的录入卡片"
+              : "Enter 发送 · Shift + Enter 换行"
+          }}
+        </div>
       </footer>
     </section>
   </Transition>
@@ -918,7 +1060,7 @@ onBeforeUnmount(() => {
   margin-top: 10px;
 }
 
-.card {
+.chat-card {
   padding: 10px 12px;
   border-radius: 12px;
   background: #fff;
@@ -927,52 +1069,61 @@ onBeforeUnmount(() => {
   transition: box-shadow 0.18s ease, transform 0.18s ease;
 }
 
-.card:hover {
+.chat-card:hover {
   transform: translateY(-1px);
   box-shadow: 0 8px 18px rgba(23, 32, 52, 0.1);
 }
 
-.card-top {
+.chat-card-tags {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.tag {
+.chat-card-chapter {
   padding: 2px 7px;
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #4a5266;
+  background: rgba(43, 50, 66, 0.07);
+}
+
+.chat-card-topic {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
   font-weight: 600;
   color: #4a6cf7;
   background: rgba(74, 108, 247, 0.1);
 }
 
-.mastery {
-  display: flex;
-  gap: 3px;
+.chat-card-state {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
 }
 
-.mastery i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(43, 50, 66, 0.14);
+.chat-card-state.done {
+  color: #15803d;
+  background: rgba(34, 197, 94, 0.12);
 }
 
-.mastery i.on {
-  background: #f59e0b;
-}
-
-.stem {
+.chat-card-stem {
   display: -webkit-box;
-  margin: 0;
+  margin: 8px 0 0;
   overflow: hidden;
   font-size: 12px;
   line-height: 1.6;
   color: #3c4459;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  word-break: break-word;
 }
 
 .card-act {
@@ -987,6 +1138,163 @@ onBeforeUnmount(() => {
 
 .card-act:hover {
   text-decoration: underline;
+}
+
+/* 人工确认卡片 */
+.pending {
+  margin-top: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.pending.approved {
+  border-color: rgba(34, 197, 94, 0.3);
+  background: rgba(34, 197, 94, 0.06);
+}
+
+.pending.canceled {
+  border-color: rgba(43, 50, 66, 0.12);
+  background: rgba(43, 50, 66, 0.03);
+  opacity: 0.78;
+}
+
+.pending-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pending-head strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: #3a4256;
+}
+
+.pending-state {
+  font-size: 10px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.pending.approved .pending-state {
+  color: #15803d;
+}
+
+.pending.canceled .pending-state {
+  color: #8b93a7;
+}
+
+.pending-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pending-stem {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #3c4459;
+  word-break: break-word;
+}
+
+.pending-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pending-options {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  line-height: 1.6;
+  color: #4a5670;
+  word-break: break-word;
+}
+
+.pending-answers > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.pending-answers span {
+  flex: none;
+  font-size: 10px;
+  color: #8b93a7;
+}
+
+.pending-answers p {
+  margin: 0;
+  font-size: 11.5px;
+  color: #3c4459;
+  word-break: break-word;
+}
+
+.pending-composite {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  color: #4a5670;
+}
+
+.pending-hint {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #b45309;
+}
+
+.pending-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pending-actions button {
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pending-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pending-cancel {
+  border: 1px solid rgba(43, 50, 66, 0.14);
+  background: #fff;
+  color: #6b7387;
+}
+
+.pending-ok {
+  border: 0;
+  background: #4a6cf7;
+  color: #fff;
+}
+
+.pending-ok:hover:not(:disabled) {
+  background: #3b5bee;
 }
 
 /* 空状态 */

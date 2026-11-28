@@ -166,7 +166,7 @@ watch(
     chapterFilter.value = request.chapterId ?? 0;
     rangeStart.value = request.range?.start ?? "";
     rangeEnd.value = request.range?.end ?? "";
-    selectedId.value = null;
+    selectedId.value = request.detailId ?? null;
   },
   { immediate: true },
 );

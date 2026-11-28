@@ -1,6 +1,12 @@
 import { computed, ref } from "vue";
 import type { PetMood } from "../pet/lines";
-import { api, type ChatMessageDto, type ChatSessionDto } from "../api";
+import {
+  api,
+  type ChatMessageDto,
+  type ChatMistakeCardDto,
+  type ChatPendingActionDto,
+  type ChatSessionDto,
+} from "../api";
 import { ApiError } from "../api/client";
 
 export interface ChatToolTrace {
@@ -15,6 +21,8 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   tools?: ChatToolTrace[];
+  cards?: ChatMistakeCardDto[];
+  pendingAction?: ChatPendingActionDto | null;
   createdAt?: string;
   failed?: boolean;
 }
@@ -87,6 +95,8 @@ function toMessage(dto: ChatMessageDto): ChatMessage {
       detail: item.detail,
       status: "done" as const,
     })),
+    cards: dto.cards ?? [],
+    pendingAction: dto.pendingAction ?? null,
     createdAt: dto.createdAt,
   };
 }
@@ -251,6 +261,14 @@ export function useChatSessions(onMood: (mood: PetMood) => void) {
     }
     if (!conversation.loaded) await loadSession(conversation.id);
     if (!conversation.loaded) return;
+    if (
+      conversation.messages.some(
+        (item) => item.pendingAction?.status === "pending",
+      )
+    ) {
+      listError.value = "先确认或取消上面待录入的题目，再继续聊吧。";
+      return;
+    }
 
     const userId = nextLocalId();
     const assistantId = nextLocalId();
@@ -328,6 +346,60 @@ export function useChatSessions(onMood: (mood: PetMood) => void) {
     }
   }
 
+  async function resume(approved: boolean, draft?: Record<string, unknown>) {
+    const conversation = activeConversation.value;
+    if (!conversation || streaming.value) return;
+    const pendingMessage = [...conversation.messages]
+      .reverse()
+      .find(
+        (item) =>
+          item.role === "assistant" &&
+          item.pendingAction?.status === "pending",
+      );
+    if (!pendingMessage?.pendingAction) return;
+
+    listError.value = "";
+    streamingId.value = conversation.id;
+    onMood("thinking");
+
+    try {
+      const result = await api.resumeChatMessage(conversation.id, {
+        approved,
+        draft,
+      });
+      pendingMessage.pendingAction = {
+        ...pendingMessage.pendingAction,
+        status: approved ? "approved" : "canceled",
+      };
+
+      const finalUser = toMessage(result.userMessage);
+      const finalAssistant = toMessage(result.assistantMessage);
+      const fullText = finalAssistant.text;
+      finalAssistant.text = "";
+      conversation.messages.push(finalUser, finalAssistant);
+
+      conversation.title = result.session.title;
+      conversation.subjectId = result.session.subjectId;
+      conversation.preview = result.session.preview;
+      conversation.messageCount = result.session.messageCount;
+      conversation.updatedAt = result.session.updatedAt;
+
+      await typeOut(finalAssistant, fullText);
+      onMood(approved ? "happy" : "idle");
+    } catch (error) {
+      conversation.messages.push({
+        id: nextLocalId(),
+        role: "assistant",
+        text: `操作失败：${errorText(error)}`,
+        tools: [],
+        failed: true,
+      });
+      onMood("confused");
+    } finally {
+      if (streamingId.value === conversation.id) streamingId.value = null;
+    }
+  }
+
   return {
     conversations,
     activeId,
@@ -345,5 +417,6 @@ export function useChatSessions(onMood: (mood: PetMood) => void) {
     selectConversation,
     deleteConversation,
     send,
+    resume,
   };
 }

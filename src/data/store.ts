@@ -245,6 +245,25 @@ export async function markUnderstood(id: number): Promise<boolean> {
   }
 }
 
+/** 删除一道错题：后端软删除，前端同步移除缓存并刷新统计 */
+export async function removeMistake(id: number): Promise<boolean> {
+  const owner = Object.values(subjectStore.mistakes)
+    .flat()
+    .find((item) => item.id === id);
+  try {
+    await api.deleteMistake(id);
+    for (const list of Object.values(subjectStore.mistakes)) {
+      const index = list.findIndex((item) => item.id === id);
+      if (index >= 0) list.splice(index, 1);
+    }
+    if (owner) void fetchStats(owner.subjectId);
+    return true;
+  } catch (error) {
+    subjectStore.error = errorText(error);
+    return false;
+  }
+}
+
 /** 确认识别结果后，把题目真正写入错题本 */
 export async function addMistake(
   input: NewMistakePayload,
