@@ -22,6 +22,7 @@ const emit = defineEmits<{
   close: [];
   mood: [mood: PetMood];
   detail: [card: ChatMistakeCardDto];
+  pasteImage: [file: File];
 }>();
 
 const {
@@ -54,12 +55,6 @@ const { panelStyle } = useAnchoredPanel({
   minHeight: 380,
   compactWidth: 520,
 });
-
-const suggests = ["今天复习什么？", "找找导数的错题", "帮我排个计划"];
-
-const hasUserMessage = computed(() =>
-  messages.value.some((m) => m.role === "user"),
-);
 
 const hasPending = computed(() =>
   messages.value.some((m) => m.pendingAction?.status === "pending"),
@@ -127,15 +122,57 @@ async function removeConversation(id: string | number) {
   scrollToBottom();
 }
 
-function submit(preset?: string) {
+function submit() {
   if (hasPending.value) return;
-  const text = (preset ?? draft.value).trim();
+  const text = draft.value.trim();
   if (!text || streaming.value) return;
   draft.value = "";
   resizeInput();
   void send(text, props.subject).then(() => {
     if (!drawerOpen.value) void nextTick(scrollToBottom);
   });
+}
+
+/** 粘贴进来的图片先问一句，用户点「是」才去识别 */
+const pastedImage = ref<{ file: File; url: string } | null>(null);
+
+function clipboardImage(event: ClipboardEvent): File | null {
+  const data = event.clipboardData;
+  if (!data) return null;
+  for (const item of data.items ?? []) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      return item.getAsFile();
+    }
+  }
+  for (const file of data.files ?? []) {
+    if (file.type.startsWith("image/")) return file;
+  }
+  return null;
+}
+
+function clearPastedImage() {
+  if (pastedImage.value?.url) URL.revokeObjectURL(pastedImage.value.url);
+  pastedImage.value = null;
+}
+
+function onPaste(event: ClipboardEvent) {
+  const file = clipboardImage(event);
+  if (!file) return;
+  event.preventDefault();
+  clearPastedImage();
+  pastedImage.value = { file, url: URL.createObjectURL(file) };
+}
+
+function dismissPastedImage() {
+  clearPastedImage();
+}
+
+function confirmPastedImage() {
+  const current = pastedImage.value;
+  if (!current) return;
+  const file = current.file;
+  clearPastedImage();
+  emit("pasteImage", file);
 }
 
 function openMistake(card: ChatMistakeCardDto) {
@@ -317,6 +354,7 @@ watch(
   async (open) => {
     if (!open) {
       drawerOpen.value = false;
+      clearPastedImage();
       return;
     }
     await ensureActive();
@@ -333,12 +371,19 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  clearPastedImage();
 });
 </script>
 
 <template>
   <Transition name="panel">
-    <section v-if="open" class="chat" :style="panelStyle" @pointerdown.stop>
+    <section
+      v-if="open"
+      class="chat"
+      :style="panelStyle"
+      @pointerdown.stop
+      @paste="onPaste"
+    >
       <div
         class="drawer-scrim"
         :class="{ show: drawerOpen }"
@@ -457,7 +502,7 @@ onBeforeUnmount(() => {
           <p class="empty-title">今天想先解决哪道题？</p>
           <p class="empty-sub">
             我可以帮你翻错题、讲思路、排复习计划。<br />
-            也可以把题目图片直接拖到我身上。
+            也可以把题目图片直接拖到我身上，或在输入框里粘贴截图。
           </p>
         </div>
 
@@ -670,15 +715,20 @@ onBeforeUnmount(() => {
       </div>
 
       <footer class="composer">
-        <div v-if="!hasUserMessage" class="suggests">
-          <button
-            v-for="s in suggests"
-            :key="s"
-            type="button"
-            @click="submit(s)"
-          >
-            {{ s }}
-          </button>
+        <div v-if="pastedImage" class="paste-tip">
+          <img class="paste-thumb" :src="pastedImage.url" alt="粘贴的图片" />
+          <div class="paste-copy">
+            <strong>识别这张图片为题目吗？</strong>
+            <span>{{ pastedImage.file.name || "粘贴的图片" }}</span>
+          </div>
+          <div class="paste-actions">
+            <button type="button" class="paste-no" @click="dismissPastedImage">
+              否
+            </button>
+            <button type="button" class="paste-yes" @click="confirmPastedImage">
+              是
+            </button>
+          </div>
         </div>
 
         <div class="input-wrap">
@@ -1586,30 +1636,76 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.55);
 }
 
-.suggests {
+.paste-tip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 8px;
-}
-
-.suggests button {
-  padding: 5px 10px;
-  border: 1px solid rgba(74, 108, 247, 0.18);
-  border-radius: 999px;
+  padding: 8px 10px;
+  border: 1px solid rgba(74, 108, 247, 0.2);
+  border-radius: 12px;
   background: rgba(74, 108, 247, 0.06);
+}
+
+.paste-thumb {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid rgba(43, 50, 66, 0.08);
+  background: #fff;
+}
+
+.paste-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.paste-copy strong {
   font-size: 11.5px;
-  color: #4a6cf7;
+  color: #3a4256;
+}
+
+.paste-copy span {
+  overflow: hidden;
+  font-size: 10px;
+  color: #8b93a7;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paste-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.paste-actions button {
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.15s ease;
 }
 
-.suggests button:hover {
-  background: rgba(74, 108, 247, 0.12);
+.paste-no {
+  border: 1px solid rgba(43, 50, 66, 0.14);
+  background: #fff;
+  color: #6b7387;
 }
 
-.suggests button:active {
-  transform: scale(0.96);
+.paste-yes {
+  border: 0;
+  background: #4a6cf7;
+  color: #fff;
+}
+
+.paste-yes:hover {
+  background: #3b5bee;
 }
 
 .input-wrap {

@@ -637,6 +637,18 @@ function onChatMood(next: PetMood) {
   else setMood(next);
 }
 
+/** 聊天框粘贴图片后选择「是」：带图打开录入框，选好科目章节即可识别 */
+function onChatPasteImage(file: File) {
+  if (!file.type.startsWith("image/")) return;
+  const url = URL.createObjectURL(file);
+  if (!startSubmission("upload", file.name || "粘贴的图片", url, url, file)) {
+    URL.revokeObjectURL(url);
+    return;
+  }
+  activePanel.value = null;
+  say("粘贴的图片已经放好啦，选好科目章节就开始识别～", 3200);
+}
+
 function preventDefault(e: Event) {
   e.preventDefault();
 }
@@ -720,6 +732,7 @@ onBeforeUnmount(() => {
     @close="closeChat"
     @mood="onChatMood"
     @detail="onChatDetail"
+    @paste-image="onChatPasteImage"
   />
 
   <MistakeBookPanel
