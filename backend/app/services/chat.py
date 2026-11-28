@@ -60,6 +60,11 @@ SYSTEM_PROMPT = (
     "选择题还要选项，综合题还要每个小问的题干、答案和解析。信息不全就先追问，不要猜。"
     "科目和章节尤其不能猜：用户没有明确说科目或章节时，必须先问清楚再录入，"
     "不要默认使用用户当前选中的科目。"
+    "如果用户说的科目不存在，先告诉用户，并询问是否要新建这个科目；"
+    "用户明确同意后调用 create_subject，再继续录入。"
+    "如果用户说的章节不存在，先告诉用户，并询问是新建章节还是选已有章节；"
+    "用户明确同意新建后调用 create_chapter，再继续录入。"
+    "没有得到用户明确同意时，绝对不能调用 create_subject 或 create_chapter。"
     "整理好后要在回复里把科目和章节一起复述给用户，再调用 create_mistake，"
     "系统会弹出确认卡片，只有用户确认后才会真正写入。"
     "错题的特点就是我的答案和正确答案不一致，这是正常的，不要因为两个答案不同就停下来追问。"
@@ -173,11 +178,11 @@ CHAT_TOOLS: list[dict[str, Any]] = [
                 "properties": {
                     "subjectName": {
                         "type": "string",
-                        "description": "科目名称，必填。必须来自用户明确说明或已确认。",
+                        "description": "科目名称，必填。必须来自用户明确说明或已确认；不存在时先询问用户是否新建。",
                     },
                     "chapterName": {
                         "type": "string",
-                        "description": "章节名称，必填。必须来自用户明确说明或已确认；不存在时确认后会自动创建。",
+                        "description": "章节名称，必填。必须来自用户明确说明或已确认；不存在时先询问用户是否新建。",
                     },
                     "topic": {
                         "type": "string",
@@ -229,6 +234,52 @@ CHAT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_subject",
+            "description": (
+                "新建一个科目。只在用户明确同意新建这个科目后才调用；"
+                "科目已存在时返回 exists，直接使用已有科目即可，不要重复创建。"
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "科目名称，最多 10 个字。",
+                    }
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_chapter",
+            "description": (
+                "在指定科目下新建章节。只在用户明确同意新建这个章节后才调用；"
+                "科目必须已经存在，章节已存在时返回 exists。"
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "subjectName": {
+                        "type": "string",
+                        "description": "章节所属的科目名称，必填。",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "章节名称，最多 12 个字。",
+                    },
+                },
+                "required": ["subjectName", "name"],
+            },
+        },
+    },
 ]
 
 TOOL_LABELS = {
@@ -237,6 +288,8 @@ TOOL_LABELS = {
     "search_mistakes": "检索错题",
     "get_mistake_detail": "调出错题详情",
     "create_mistake": "录入错题",
+    "create_subject": "新建科目",
+    "create_chapter": "新建章节",
 }
 
 
@@ -651,11 +704,143 @@ def _tool_get_mistake_detail(
     )
 
 
+def _tool_create_subject(
+    db: Session, args: dict, _: ChatSession
+) -> tuple[Any, ChatToolTraceOut]:
+    name = str(args.get("name") or args.get("subjectName") or "").strip()
+
+    def fail(message: str, detail: str) -> tuple[Any, ChatToolTraceOut]:
+        return (
+            {"error": message},
+            ChatToolTraceOut(
+                name="create_subject",
+                label=TOOL_LABELS["create_subject"],
+                detail=detail,
+            ),
+        )
+
+    if not name:
+        return fail("请先告诉我要新建哪个科目。", "缺少科目名称")
+
+    existing = db.scalar(
+        select(Subject).where(Subject.name == name, Subject.is_deleted.is_(False))
+    )
+    if existing:
+        return (
+            {
+                "status": "exists",
+                "subject": {"id": existing.id, "name": existing.name},
+                "message": f"科目「{existing.name}」已经存在，直接使用它即可。",
+            },
+            ChatToolTraceOut(
+                name="create_subject",
+                label=TOOL_LABELS["create_subject"],
+                detail="已存在",
+            ),
+        )
+
+    try:
+        created = subject_service.create_subject(db, name, "📘")
+    except BusinessError as exc:
+        return fail(exc.msg, _clip(exc.msg, 28))
+
+    return (
+        {
+            "status": "created",
+            "subject": {"id": created.id, "name": created.name},
+            "message": "科目已创建，可以继续录入错题。",
+        },
+        ChatToolTraceOut(
+            name="create_subject",
+            label=TOOL_LABELS["create_subject"],
+            detail=created.name,
+        ),
+    )
+
+
+def _tool_create_chapter(
+    db: Session, args: dict, _: ChatSession
+) -> tuple[Any, ChatToolTraceOut]:
+    subject_name = str(args.get("subjectName") or "").strip()
+    name = str(args.get("name") or args.get("chapterName") or "").strip()
+
+    def fail(message: str, detail: str) -> tuple[Any, ChatToolTraceOut]:
+        return (
+            {"error": message},
+            ChatToolTraceOut(
+                name="create_chapter",
+                label=TOOL_LABELS["create_chapter"],
+                detail=detail,
+            ),
+        )
+
+    if not name:
+        return fail("请先告诉我要新建的章节名称。", "缺少章节名称")
+    if not subject_name:
+        return fail("请先确认要在哪个科目下新建章节。", "缺少科目")
+
+    subject = _resolve_subject(db, subject_name)
+    if not subject:
+        return fail(
+            f"没有找到科目「{subject_name}」，请先和用户确认是否新建这个科目。",
+            "未找到科目",
+        )
+
+    existing = db.scalar(
+        select(Chapter).where(
+            Chapter.subject_id == subject.id,
+            Chapter.name == name,
+            Chapter.is_deleted.is_(False),
+        )
+    )
+    if existing:
+        return (
+            {
+                "status": "exists",
+                "chapter": {
+                    "id": existing.id,
+                    "subjectId": existing.subject_id,
+                    "name": existing.name,
+                },
+                "message": f"科目「{subject.name}」下已经有章节「{existing.name}」。",
+            },
+            ChatToolTraceOut(
+                name="create_chapter",
+                label=TOOL_LABELS["create_chapter"],
+                detail="已存在",
+            ),
+        )
+
+    try:
+        created = subject_service.create_chapter(db, subject.id, name)
+    except BusinessError as exc:
+        return fail(exc.msg, _clip(exc.msg, 28))
+
+    return (
+        {
+            "status": "created",
+            "chapter": {
+                "id": created.id,
+                "subjectId": created.subjectId,
+                "name": created.name,
+            },
+            "message": "章节已创建，可以继续录入错题。",
+        },
+        ChatToolTraceOut(
+            name="create_chapter",
+            label=TOOL_LABELS["create_chapter"],
+            detail=f"{subject.name} · {created.name}",
+        ),
+    )
+
+
 TOOL_HANDLERS = {
     "list_subjects": _tool_list_subjects,
     "get_stats": _tool_get_stats,
     "search_mistakes": _tool_search_mistakes,
     "get_mistake_detail": _tool_get_mistake_detail,
+    "create_subject": _tool_create_subject,
+    "create_chapter": _tool_create_chapter,
 }
 
 
@@ -779,7 +964,8 @@ def _system_prompt(subject_name: str | None) -> str:
     return (
         f"{SYSTEM_PROMPT}\n"
         f"今天是 {local_today().isoformat()}。{context}\n"
-        "可用的工具：list_subjects、get_stats、search_mistakes、get_mistake_detail、create_mistake。"
+        "可用的工具：list_subjects、get_stats、search_mistakes、get_mistake_detail、"
+        "create_mistake、create_subject、create_chapter。"
     )
 
 
@@ -907,7 +1093,10 @@ def _prepare_create_mistake(
         return fail("请先和用户确认要录入哪个科目，确认后再录入。")
     subject = _resolve_subject(db, subject_name)
     if not subject:
-        return fail(f"没有找到科目「{subject_name}」，请先和用户确认科目名称。")
+        return fail(
+            f"没有找到科目「{subject_name}」。先告诉用户，并询问是否要新建这个科目；"
+            "用户同意后调用 create_subject，再重新录入。"
+        )
 
     chapters = db.scalars(
         select(Chapter)
@@ -920,8 +1109,14 @@ def _prepare_create_mistake(
     if not chapter_name:
         if chapters:
             names = "、".join(item.name for item in chapters[:8])
-            return fail(f"请先和用户确认「{subject.name}」的章节，已有：{names}。")
-        return fail(f"「{subject.name}」还没有章节，请先和用户确认章节名称。")
+            return fail(
+                f"请先和用户确认「{subject.name}」的章节，已有：{names}；"
+                "如果用户想新建章节，确认后调用 create_chapter。"
+            )
+        return fail(
+            f"「{subject.name}」还没有章节，请先询问用户是否新建，"
+            "用户同意后调用 create_chapter 再录入。"
+        )
 
     chapter = _resolve_chapter(db, subject, chapter_name, fuzzy=not strict_chapter)
     create_chapter = False

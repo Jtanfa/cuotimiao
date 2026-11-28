@@ -341,6 +341,10 @@ Agent 会根据问题自动调用工具：
 | `search_mistakes` | 按科目、章节、关键词、掌握状态检索错题 |
 | `get_mistake_detail` | 读取一道错题的完整内容 |
 | `create_mistake` | 整理并录入错题，必须经过用户确认 |
+| `create_subject` | 用户同意后新建科目；已存在时返回 exists |
+| `create_chapter` | 用户同意后在某科目下新建章节；已存在时返回 exists |
+
+录入时如果科目或章节还不存在，Agent 会先说明情况并询问是否新建，得到明确同意后才调用 `create_subject` / `create_chapter`，然后继续录入；不会在用户没同意时自动创建。章节也可以在确认卡片里点「＋ 新建」直接新建。
 
 聊天配置：
 

@@ -320,3 +320,160 @@ def test_resume_writes_exactly_the_confirmed_chapter(api, fake_agent):
 
     detail = data_of(api.get(f"/api/v1/mistakes/{card['id']}"))
     assert detail["chapter"] == "极限练习"
+
+
+def _tool_call(call_id: str, name: str, args: dict) -> dict:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+    }
+
+
+def _agent_settings(monkeypatch, completion) -> Settings:
+    settings = Settings(
+        chat_provider="deepseek",
+        deepseek_api_key="test-key",
+        chat_checkpoint_path=os.environ["CHAT_CHECKPOINT_PATH"],
+    )
+    monkeypatch.setattr(chat_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(chat_service, "_chat_completion", completion)
+    return settings
+
+
+def test_agent_creates_missing_subject_after_consent(api, monkeypatch):
+    draft = {
+        "subjectName": "经济法",
+        "chapterName": "总论",
+        "topic": "总论",
+        "stem": "经济法的调整对象是什么？",
+        "type": "short",
+        "myAnswer": "调整经济关系",
+        "correctAnswer": "调整国家经济管理关系",
+        "analysis": "经济法调整国家在管理与协调经济运行过程中发生的经济关系。",
+    }
+
+    def completion(_settings, messages, tools):
+        used = [item.get("name") for item in messages if item.get("role") == "tool"]
+        if "create_subject" not in used:
+            return {
+                "content": "还没有「经济法」这个科目，需要我新建吗？",
+                "tool_calls": [
+                    _tool_call("call_new_subject", "create_subject", {"name": "经济法"})
+                ],
+            }
+        if "create_mistake" not in used:
+            return {
+                "content": "",
+                "tool_calls": [_tool_call("call_new_subject_mistake", "create_mistake", draft)],
+            }
+        return {"content": "已经录入到经济法·总论啦。", "tool_calls": []}
+
+    _agent_settings(monkeypatch, completion)
+
+    math = _math_subject(api)
+    session = data_of(api.post("/api/v1/chat/sessions", json={"subjectId": math["id"]}))
+    sent = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/messages",
+            json={"text": "帮我录入一道经济法的题", "subjectId": math["id"]},
+        )
+    )
+    assert [tool["name"] for tool in sent["assistantMessage"]["tools"]] == [
+        "create_subject",
+        "create_mistake",
+    ]
+    pending = sent["assistantMessage"]["pendingAction"]
+    assert pending["status"] == "pending"
+    assert pending["draft"]["subject"] == "经济法"
+    assert pending["draft"]["chapter"] == "总论"
+
+    subjects = data_of(api.get("/api/v1/subjects"))["items"]
+    created_subject = next(item for item in subjects if item["name"] == "经济法")
+    assert pending["draft"]["subjectId"] == created_subject["id"]
+
+    resumed = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/resume",
+            json={
+                "approved": True,
+                "draft": {"subjectName": "经济法", "chapterName": "总论"},
+            },
+        )
+    )
+    card = resumed["assistantMessage"]["cards"][0]
+    assert card["subjectId"] == created_subject["id"]
+    assert card["subject"] == "经济法"
+    assert card["chapter"] == "总论"
+
+    detail = data_of(api.get(f"/api/v1/mistakes/{card['id']}"))
+    assert detail["subject"] == "经济法"
+    assert detail["chapter"] == "总论"
+
+
+def test_agent_creates_missing_chapter_after_consent(api, monkeypatch):
+    draft = {
+        "subjectName": "数学",
+        "chapterName": "概率",
+        "topic": "概率",
+        "stem": "掷一枚均匀骰子，出现偶数的概率是多少？",
+        "type": "short",
+        "myAnswer": "1/3",
+        "correctAnswer": "1/2",
+        "analysis": "偶数有 2、4、6 三种，概率为 3/6 = 1/2。",
+    }
+
+    def completion(_settings, messages, tools):
+        used = [item.get("name") for item in messages if item.get("role") == "tool"]
+        if "create_chapter" not in used:
+            return {
+                "content": "「数学」下还没有「概率」章节，需要我新建吗？",
+                "tool_calls": [
+                    _tool_call(
+                        "call_new_chapter",
+                        "create_chapter",
+                        {"subjectName": "数学", "name": "概率"},
+                    )
+                ],
+            }
+        if "create_mistake" not in used:
+            return {
+                "content": "",
+                "tool_calls": [_tool_call("call_new_chapter_mistake", "create_mistake", draft)],
+            }
+        return {"content": "已经录入到数学·概率啦。", "tool_calls": []}
+
+    _agent_settings(monkeypatch, completion)
+
+    math = _math_subject(api)
+    session = data_of(api.post("/api/v1/chat/sessions", json={"subjectId": math["id"]}))
+    sent = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/messages",
+            json={"text": "帮我录入一道概率题", "subjectId": math["id"]},
+        )
+    )
+    pending = sent["assistantMessage"]["pendingAction"]
+    assert pending["draft"]["chapter"] == "概率"
+    assert pending["draft"]["createChapter"] is False
+    assert pending["draft"]["chapterId"] is not None
+
+    subjects = data_of(api.get("/api/v1/subjects"))["items"]
+    chapter = next(
+        item
+        for item in next(s for s in subjects if s["name"] == "数学")["chapters"]
+        if item["name"] == "概率"
+    )
+    assert pending["draft"]["chapterId"] == chapter["id"]
+
+    resumed = data_of(
+        api.post(
+            f"/api/v1/chat/sessions/{session['id']}/resume",
+            json={"approved": True},
+        )
+    )
+    card = resumed["assistantMessage"]["cards"][0]
+    assert card["chapter"] == "概率"
+
+    detail = data_of(api.get(f"/api/v1/mistakes/{card['id']}"))
+    assert detail["chapter"] == "概率"

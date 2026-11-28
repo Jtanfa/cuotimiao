@@ -9,7 +9,7 @@ import { renderMarkdown } from "./markdown";
 import { useAnchoredPanel } from "../ui/useAnchoredPanel";
 import type { PetMood } from "../pet/lines";
 import type { ChatMistakeCardDto } from "../api";
-import { chaptersOf, subjectStore } from "../data/store";
+import { chaptersOf, loadSubjects, subjectStore } from "../data/store";
 
 const props = defineProps<{
   open: boolean;
@@ -153,6 +153,21 @@ interface PendingPick {
 
 const pendingPicks = reactive<Record<number, PendingPick>>({});
 
+/** 这些工具会改科目 / 章节目录，出现后重新拉一次，菜单和确认卡片才能看到新内容 */
+const CATALOG_TOOLS = new Set(["create_subject", "create_chapter", "create_mistake"]);
+const catalogSynced = new Set<number>();
+
+function syncCatalog(list: ChatMessage[]) {
+  for (const item of list) {
+    if (catalogSynced.has(item.id)) continue;
+    if (!(item.tools ?? []).some((tool) => CATALOG_TOOLS.has(tool.name))) continue;
+    catalogSynced.add(item.id);
+    void loadSubjects(true).catch(() => {
+      catalogSynced.delete(item.id);
+    });
+  }
+}
+
 function makePick(m: ChatMessage): PendingPick {
   const draft = m.pendingAction!.draft;
   return {
@@ -171,7 +186,14 @@ function syncPicks(list: ChatMessage[]) {
   }
 }
 
-watch(messages, syncPicks, { deep: true, immediate: true });
+watch(
+  messages,
+  (list) => {
+    syncPicks(list);
+    syncCatalog(list);
+  },
+  { deep: true, immediate: true },
+);
 
 function pickFor(m: ChatMessage): PendingPick {
   const existing = pendingPicks[m.id];
