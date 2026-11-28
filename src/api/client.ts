@@ -84,7 +84,7 @@ export async function request<T>(
     const message =
       result?.msg ||
       (response.status === 403
-        ? "当前 IP 不在后端白名单里"
+        ? "没有访问权限（HTTP 403）"
         : `请求失败（HTTP ${response.status}）`);
     throw new ApiError(message, result?.code ?? response.status, response.status, result?.data);
   }

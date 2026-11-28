@@ -2,7 +2,7 @@
 
 Python + FastAPI + PostgreSQL 16 + pgvector。
 
-这一期实现科目、章节、错题、摘要、归档、统计、同步识别、Agent 聊天和 IP 鉴权；RAG 暂不实现。
+这一期实现科目、章节、错题、摘要、归档、统计、同步识别和 Agent 聊天；RAG 暂不实现。访问控制放在网络层（阿里云安全组 / 防火墙），后端不再做 IP 白名单。
 
 ## 技术栈
 
@@ -21,7 +21,7 @@ Python + FastAPI + PostgreSQL 16 + pgvector。
 backend/
   app/
     main.py                 # FastAPI 入口
-    core/                   # 配置、数据库、时间、响应、异常、IP 白名单
+    core/                   # 配置、数据库、时间、响应、异常
     api/                    # 路由
     services/               # 业务逻辑
     models.py               # SQLAlchemy 模型
@@ -77,7 +77,6 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 - `code = 0` 成功
 - 业务错误 `1xxxx`
 - 参数错误 `42200`
-- IP 未授权 `14001`
 - 识别超时 `13002`
 - 聊天会话不存在 `15001`
 - 聊天超时 `15004`
@@ -86,38 +85,19 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 
 成功、参数错误、未授权、冲突等仍使用对应 HTTP 状态码；前端以 `code === 0` 判断成功。
 
-## IP 鉴权
+## 访问控制
 
-默认只允许：
+后端不再做 IP 白名单，`ALLOWED_IPS` / `IP_ALLOWLIST_ENABLED` / `TRUST_PROXY` 这几个配置已经移除，留在 `.env` 里也会被忽略。
 
-```env
-ALLOWED_IPS=127.0.0.1,::1
-IP_ALLOWLIST_ENABLED=true
-TRUST_PROXY=false
-```
+访问限制放到网络层，按部署环境选一种：
 
-支持 CIDR：
+- **阿里云 ECS**：安全组入方向只放行 `22`（SSH）和 `8100`（后端 API），并把来源填成自己的公网 IP 或固定出口网段，例如 `1.2.3.4/32`；不要用 `0.0.0.0/0`。
+- **自建服务器 / 家用网络**：用 `ufw` / `firewalld` 做同样的事，只允许可信来源访问 `8100`。
+- **PostgreSQL**：`5432` 只绑 `127.0.0.1`，不要对公网开放。
 
-```env
-ALLOWED_IPS=127.0.0.1,::1,192.168.1.0/24
-```
+`/health` 和其他接口一样直接暴露给被放行的来源，不再有应用层拦截。
 
-- `TRUST_PROXY=false` 时使用 `request.client.host`。
-- 部署在反向代理后，设置 `TRUST_PROXY=true`，读取 `X-Forwarded-For` 第一个 IP。
-- `/health` 不鉴权，方便探活。
-- 其他接口和 `/docs` 都走白名单。
-
-未授权返回：
-
-```json
-{
-  "code": 14001,
-  "msg": "IP 未授权",
-  "data": {
-    "clientIp": "192.168.1.23"
-  }
-}
-```
+> 目前应用层没有 token。安全组 / 防火墙是唯一门禁，规则变更后记得清理旧 IP。
 
 ## 接口
 

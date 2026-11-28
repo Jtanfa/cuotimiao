@@ -11,7 +11,6 @@ from app.api import health
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
-from app.core.ip import IPAllowlistMiddleware
 from app.services.recognition import cleanup_old_temp_files
 
 logger = logging.getLogger(__name__)
@@ -43,8 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
 
-    # 先加 IP，再加 CORS：CORS 位于外层，403 响应也会带 CORS 头
-    app.add_middleware(IPAllowlistMiddleware, settings=settings)
+    # CORS 在最外层，异常响应也会带 CORS 头
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,

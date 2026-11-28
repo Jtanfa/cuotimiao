@@ -2,7 +2,6 @@ import os
 import tempfile
 
 os.environ["DATABASE_URL"] = "sqlite://"
-os.environ["IP_ALLOWLIST_ENABLED"] = "false"
 os.environ["RECOGNITION_PROVIDER"] = "mock"
 os.environ["RECOGNITION_DELAY_MS"] = "0"
 os.environ["CHAT_PROVIDER"] = "mock"

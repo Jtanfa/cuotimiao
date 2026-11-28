@@ -21,11 +21,6 @@ class Settings(BaseSettings):
         "postgresql+psycopg://cuotimiao:cuotimiao@127.0.0.1:5432/cuotimiao"
     )
 
-    # IP 白名单
-    allowed_ips: str = "127.0.0.1,::1"
-    ip_allowlist_enabled: bool = True
-    trust_proxy: bool = False
-
     cors_origins: str = (
         "http://localhost:1420,http://127.0.0.1:1420,"
         "tauri://localhost,https://tauri.localhost,http://tauri.localhost"
@@ -60,10 +55,6 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
-
-    @property
-    def allowed_ips_list(self) -> list[str]:
-        return [item.strip() for item in self.allowed_ips.split(",") if item.strip()]
 
 
 @lru_cache
