@@ -51,6 +51,25 @@ function Update-SessionPath {
     }
 }
 
+function Add-CargoToUserPath {
+    # winget 静默安装或某些环境不会写 PATH，这里显式补一次，保证新终端能找到 cargo。
+    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+    if (-not (Test-Path $cargoBin)) { return }
+
+    if ($env:Path -notlike "*$cargoBin*") {
+        $env:Path = "$cargoBin;$env:Path"
+    }
+
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if ($null -eq $userPath) { $userPath = '' }
+    $entries = @($userPath.Split(';') | Where-Object { $_ -ne '' })
+    if ($entries -notcontains $cargoBin) {
+        $newPath = if ($userPath.Trim() -eq '') { $cargoBin } else { "$($userPath.TrimEnd(';'));$cargoBin" }
+        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        Write-Ok "已把 $cargoBin 加入用户 PATH（新终端生效）"
+    }
+}
+
 function Get-Winget {
     return Get-Command winget -ErrorAction SilentlyContinue
 }
@@ -147,6 +166,7 @@ function Install-Rust {
     rustup toolchain install stable-x86_64-pc-windows-msvc --profile default
     rustup default stable-x86_64-pc-windows-msvc
     rustup target add x86_64-pc-windows-msvc
+    Add-CargoToUserPath
     Write-Ok (& rustc -V)
 }
 
@@ -260,6 +280,12 @@ if (Get-Command rustc -ErrorAction SilentlyContinue) {
     Write-Ok (& rustc -V)
 } else {
     Write-Err 'rustc 不可用，请重新打开终端后重试'
+}
+
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+    Write-Ok (& cargo -V)
+} else {
+    Write-Err 'cargo 不可用：请重新打开终端；仍不行就把 %USERPROFILE%\.cargo\bin 手动加入用户 PATH'
 }
 
 if (Test-VcTools) {

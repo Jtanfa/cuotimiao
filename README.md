@@ -354,6 +354,7 @@ rustc -V     # 1.85 以上
 ### 常见问题
 
 - **`link.exe not found` / 链接失败**：没装 C++ 工作负载，或 Rust 用了 GNU 工具链。装好 Build Tools 后执行 `rustup default stable-msvc`，必要时在「x64 Native Tools Command Prompt」里构建。
+- **`cargo` / `rustc` 找不到**：多半是当前终端还是旧 PATH，重开终端即可；仍不行就把 `%USERPROFILE%\.cargo\bin` 加入用户 PATH。如果 UAC 提权时换了另一个管理员账户，Rust 会装到那个账户下，需要切回当前账户重跑安装脚本。
 - **安装后白屏、面板请求失败**：检查构建时的 `VITE_API_BASE_URL`（协议、端口、`/api/v1` 后缀），以及服务器 `/health` 是否可达。
 - **首次构建卡住或失败**：Tauri 会联网下载 NSIS / WiX 到 `%LOCALAPPDATA%\tauri`，需要外网；离线环境可预先放好，或只构建 NSIS。
 - **MSI 打包失败**：直接用 `--bundles nsis`，NSIS 的兼容性更好。
