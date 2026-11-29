@@ -3,7 +3,7 @@ export type PetMood = "idle" | "thinking" | "happy" | "confused" | "sleeping";
 export const LINES = {
   idle: [
     "今天也要好好学习呀～",
-    "有错题就拖给我吧！",
+    "有错题就交给我吧！",
     "别走神，我盯着你呢。",
     "学累了就休息一下，喝口水吧。",
     "这道题，你上次好像也错过哦。",

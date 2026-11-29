@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import Live2DStage from "./Live2DStage.vue";
 import PetBubble from "./PetBubble.vue";
 import PetMenu from "./PetMenu.vue";
@@ -48,6 +46,7 @@ let moved = false;
 let lastTapAt = 0;
 let dragDepth = 0;
 let hoverTimer: number | undefined;
+let userMoved = false;
 
 const menuVisible = computed(() => hovered.value && !moving.value);
 
@@ -129,19 +128,7 @@ function onPointerMove(e: PointerEvent) {
     moving.value = true;
   }
 
-  // 打包成桌面应用后没有可拖动的标题栏，拖桌宠就是拖整个透明窗口
-  if (moved && isTauri()) {
-    dragging.value = false;
-    moving.value = false;
-    hovered.value = false;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      /* 指针已释放或无捕获 */
-    }
-    void getCurrentWindow().startDragging();
-    return;
-  }
+  if (moved) userMoved = true;
 
   pos.x = originX + dx;
   pos.y = originY + dy;
@@ -217,18 +204,23 @@ watch(
   },
 );
 
+function onResize() {
+  // 窗口从初始尺寸铺满工作区时，桌宠还没被拖动过就重新贴到右下角
+  if (userMoved) clampPos();
+  else placeInitial();
+  void nextTick(updateMenuShift);
+}
+
 onMounted(() => {
   placeInitial();
   window.addEventListener("pointermove", onWindowPointerMove);
-  window.addEventListener("resize", clampPos);
-  window.addEventListener("resize", updateMenuShift);
+  window.addEventListener("resize", onResize);
 });
 
 onBeforeUnmount(() => {
   window.clearTimeout(hoverTimer);
   window.removeEventListener("pointermove", onWindowPointerMove);
-  window.removeEventListener("resize", clampPos);
-  window.removeEventListener("resize", updateMenuShift);
+  window.removeEventListener("resize", onResize);
 });
 </script>
 

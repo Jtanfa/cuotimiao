@@ -34,11 +34,16 @@ import {
   captureScreen,
   screenshotErrorText,
 } from "./desktop/screenshot";
+import { setupOverlayClickThrough } from "./desktop/overlay";
 import type { PanelName } from "./ui/types";
 
 const { mood, bubble, say, setMood } = usePetState();
 
+/** 聊天窗独立开关，打开错题 / 归档 / 总结时不会被替换掉 */
+const chatOpen = ref(false);
 const activePanel = ref<PanelName>(null);
+/** 聊天窗的实际矩形，用来让其他浮窗和录入框并排避让 */
+const chatRect = ref<{ x: number; y: number; w: number; h: number } | null>(null);
 /** 桌宠脚下菜单里的学科，只由桌宠菜单自己切换 */
 const subjectId = ref<SubjectId>(0);
 /** 错题本自己的学科筛选，和桌宠菜单互不影响 */
@@ -143,9 +148,9 @@ const review = ref<RecognitionDraft | null>(null);
 const pendingPreview = computed(() => pending.value?.preview ?? null);
 const pendingLabel = computed(() => pending.value?.label ?? "");
 
-const hintVisible = ref(true);
-let hintTimer: number | undefined;
 let chatterTimer: number | undefined;
+/** 全屏透明窗口的点击穿透控制，卸载时一起清理 */
+let teardownOverlay: (() => void) | undefined;
 
 /** 同一时间只允许一道题在识别，结束后（或超时/异常）才解锁 */
 const processing = ref(false);
@@ -218,18 +223,13 @@ function busyFeedback() {
   say(BUSY_LINE, 2600);
 }
 
-function hideHint() {
-  hintVisible.value = false;
-  window.clearTimeout(hintTimer);
-}
-
 function openChat() {
-  hideHint();
-  activePanel.value = "chat";
+  chatOpen.value = true;
 }
 
 function closeChat() {
-  activePanel.value = null;
+  chatOpen.value = false;
+  chatRect.value = null;
   setMood("idle");
 }
 
@@ -239,7 +239,10 @@ function closePanel() {
 }
 
 function togglePanel(name: Exclude<PanelName, null>) {
-  hideHint();
+  if (name === "chat") {
+    openChat();
+    return;
+  }
   if (activePanel.value === name) {
     activePanel.value = null;
     setMood("idle");
@@ -282,7 +285,6 @@ function onAnalysisJump(payload: {
   chapterId: number;
   today: boolean;
 }) {
-  hideHint();
   if (payload.target === "book") {
     bookSubjectId.value = subjectId.value;
     bookFilter.value = nextFilter(
@@ -302,7 +304,6 @@ function onAnalysisJump(payload: {
 
 /** 从聊天里的错题卡片打开详情：先加载该科目，再按掌握状态跳到错题本或归档 */
 async function onChatDetail(card: ChatMistakeCardDto) {
-  hideHint();
   await loadMistakes(card.subjectId, true);
   const exists = (subjectStore.mistakes[card.subjectId] ?? []).some(
     (item) => item.id === card.id,
@@ -328,23 +329,19 @@ function changeSubject(next: SubjectId) {
   if (next === subjectId.value) return;
   if (!subjectStore.list.some((s) => s.id === next)) return;
   subjectId.value = next;
-  hideHint();
   setMood("happy", 1400);
   say(`切到「${subjectNameOf(next)}」啦，错题都重新整理好了～`, 2600);
 }
 
 function onTap() {
-  hideHint();
-
   if (review.value) {
     say("先确认一下刚刚识别出的题目吧～", 2600);
     return;
   }
 
   // 再点一次桌宠收起聊天
-  if (activePanel.value === "chat") {
-    activePanel.value = null;
-    setMood("idle");
+  if (chatOpen.value) {
+    closeChat();
     return;
   }
 
@@ -354,7 +351,6 @@ function onTap() {
 }
 
 function onDoubleTap() {
-  hideHint();
   setMood("happy", 1800);
   say(pick(LINES.doubleTap));
 }
@@ -383,7 +379,8 @@ function startSubmission(
 
   pending.value = { label, source, preview, objectUrl, file };
   pickerDefaultSubject.value = subjectId.value;
-  pickerAvoid.value = avoid;
+  // 聊天窗开着时，录入框默认并排放在聊天窗旁边
+  pickerAvoid.value = avoid ?? (chatOpen.value ? chatRect.value : null);
   pickerOpen.value = true;
   dialogError.value = "";
   setMood("idle");
@@ -404,8 +401,6 @@ async function runRecognition(
   objectUrl: string | null,
   file: File | null,
 ) {
-  hideHint();
-
   try {
     setMood("thinking");
     say("正在识别题目，稍等一下～", 4000);
@@ -475,8 +470,7 @@ function onTargetConfirm(target: TargetSelection) {
 
   pickerOpen.value = false;
   pending.value = null;
-  // 从聊天窗过来的识别流程保持聊天打开，录入框只是并排的另一个窗口
-  if (activePanel.value !== "chat") activePanel.value = null;
+  // 识别 / 确认期间保留已经打开的聊天窗和列表页
   reviewAvoid.value = pickerAvoid.value;
   pickerAvoid.value = null;
 
@@ -494,7 +488,6 @@ function onManualRecord(target: TargetSelection) {
     return;
   }
 
-  const fromChat = pickerAvoid.value !== null;
   const avoid = pickerAvoid.value;
   cleanupPending();
   reviewAvoid.value = avoid;
@@ -520,8 +513,7 @@ function onManualRecord(target: TargetSelection) {
     },
   };
 
-  // 从聊天窗过来的手动录入同样保持聊天打开，确认页放在聊天窗旁边
-  if (!fromChat) activePanel.value = null;
+  // 手动录入同样保留已打开的聊天窗和列表页，确认页并排显示
   setMood("idle");
   say("手动录入也可以，填好题干和答案就行～", 3200);
 }
@@ -600,7 +592,6 @@ async function onDialogCapture() {
 
   capturing.value = true;
   dialogError.value = "";
-  hideHint();
   setMood("thinking");
   say("准备截图…在弹出的窗口里选题目所在的屏幕或窗口", 3200);
 
@@ -649,7 +640,6 @@ function onDialogUpload(file: File) {
   current.file = file;
   dialogError.value = "";
 
-  hideHint();
   setMood("happy", 1400);
   say("图片已经放好啦，选好科目章节就开始识别～", 2600);
 }
@@ -692,19 +682,17 @@ function onWindowDrop(e: DragEvent) {
   e.preventDefault();
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
-  hideHint();
   setMood("confused", 1800);
   say("拖到我身上才行哦～");
 }
 
 onMounted(async () => {
-  hintTimer = window.setTimeout(() => {
-    hintVisible.value = false;
-  }, 12_000);
+  teardownOverlay = setupOverlayClickThrough();
 
   chatterTimer = window.setInterval(() => {
     if (
       activePanel.value === null &&
+      !chatOpen.value &&
       mood.value === "idle" &&
       !bubble.value &&
       !processing.value
@@ -734,7 +722,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   cleanupPending();
   discardReview();
-  window.clearTimeout(hintTimer);
+  teardownOverlay?.();
   window.clearTimeout(lockTimer);
   window.clearInterval(chatterTimer);
   window.removeEventListener("dragover", preventDefault);
@@ -759,11 +747,12 @@ onBeforeUnmount(() => {
   />
 
   <ChatPanel
-    :open="activePanel === 'chat'"
+    :open="chatOpen"
     :anchor="petRect"
     :subject="subjectId"
     @close="closeChat"
     @mood="onChatMood"
+    @rect="chatRect = $event"
     @detail="onChatDetail"
     @recognize-image="onChatRecognizeImage"
   />
@@ -771,6 +760,7 @@ onBeforeUnmount(() => {
   <MistakeBookPanel
     :open="activePanel === 'book'"
     :anchor="petRect"
+    :avoid="chatRect"
     :subject="bookSubjectId"
     :mistakes="bookMistakes"
     :filter-request="bookFilter"
@@ -781,6 +771,7 @@ onBeforeUnmount(() => {
   <ArchivePanel
     :open="activePanel === 'archive'"
     :anchor="petRect"
+    :avoid="chatRect"
     :subject="archiveSubjectId"
     :mistakes="archiveMistakes"
     :filter-request="archiveFilter"
@@ -791,6 +782,7 @@ onBeforeUnmount(() => {
   <AnalysisPanel
     :open="activePanel === 'analysis'"
     :anchor="petRect"
+    :avoid="chatRect"
     :subject="subjectId"
     :mistakes="mistakes"
     :stats="stats"
@@ -824,40 +816,4 @@ onBeforeUnmount(() => {
     @cancel="onReviewCancel"
     @confirm="onReviewConfirm"
   />
-
-  <Transition name="hint">
-    <div v-if="hintVisible && activePanel === null" class="hint">
-      点我聊天，或把一张题目图片拖到我身上 ✨
-    </div>
-  </Transition>
 </template>
-
-<style scoped>
-.hint {
-  position: fixed;
-  top: 46px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 20;
-  padding: 8px 16px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  color: #33405a;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 6px 18px rgba(31, 41, 55, 0.1);
-  backdrop-filter: blur(12px);
-  pointer-events: none;
-}
-
-.hint-enter-active,
-.hint-leave-active {
-  transition: opacity 0.4s ease, transform 0.4s ease;
-}
-
-.hint-enter-from,
-.hint-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(-8px);
-}
-</style>

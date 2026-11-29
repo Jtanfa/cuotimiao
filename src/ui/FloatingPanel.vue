@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useAnchoredPanel, type PanelAnchor } from "./useAnchoredPanel";
 
 const props = withDefaults(
@@ -15,6 +15,8 @@ const props = withDefaults(
     minHeight?: number;
     /** 详情页等场景只保留右上角关闭按钮 */
     headless?: boolean;
+    /** 需要避开的浮窗（聊天窗） */
+    avoid?: PanelAnchor | null;
   }>(),
   {
     subtitle: "",
@@ -24,6 +26,7 @@ const props = withDefaults(
     height: 620,
     minHeight: 380,
     headless: false,
+    avoid: null,
   },
 );
 
@@ -35,7 +38,57 @@ const { panelStyle } = useAnchoredPanel({
   height: props.height,
   minHeight: props.minHeight,
   compactWidth: 520,
+  avoid: () => props.avoid,
 });
+
+/** 标题栏拖动偏移，位置仍由锚点计算，拖动只是叠加一层偏移 */
+const drag = reactive({ x: 0, y: 0 });
+const dragging = ref(false);
+let startX = 0;
+let startY = 0;
+let originX = 0;
+let originY = 0;
+
+const panelPosition = computed(() => {
+  const style = panelStyle.value;
+  return {
+    ...style,
+    left: `calc(${style.left} + ${drag.x}px)`,
+    top: `calc(${style.top} + ${drag.y}px)`,
+  };
+});
+
+function onDragStart(e: PointerEvent) {
+  if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) {
+    return;
+  }
+  dragging.value = true;
+  startX = e.clientX;
+  startY = e.clientY;
+  originX = drag.x;
+  originY = drag.y;
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  } catch {
+    /* 合成事件可能没有有效 pointerId */
+  }
+}
+
+function onDragMove(e: PointerEvent) {
+  if (!dragging.value) return;
+  drag.x = originX + e.clientX - startX;
+  drag.y = originY + e.clientY - startY;
+}
+
+function onDragEnd(e: PointerEvent) {
+  if (!dragging.value) return;
+  dragging.value = false;
+  try {
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  } catch {
+    /* 指针已释放 */
+  }
+}
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === "Escape") emit("close");
@@ -44,8 +97,13 @@ function onKeydown(e: KeyboardEvent) {
 watch(
   () => props.open,
   (open) => {
-    if (open) window.addEventListener("keydown", onKeydown);
-    else window.removeEventListener("keydown", onKeydown);
+    if (open) {
+      drag.x = 0;
+      drag.y = 0;
+      window.addEventListener("keydown", onKeydown);
+    } else {
+      window.removeEventListener("keydown", onKeydown);
+    }
   },
 );
 
@@ -57,12 +115,19 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     <section
       v-if="open"
       class="float-panel"
-      :class="`tone-${tone}`"
-      :style="panelStyle"
+      :class="[`tone-${tone}`, { dragging }]"
+      :style="panelPosition"
       @pointerdown.stop
       @pointerup.stop
     >
-      <header v-if="!headless" class="head">
+      <header
+        v-if="!headless"
+        class="head"
+        @pointerdown="onDragStart"
+        @pointermove="onDragMove"
+        @pointerup="onDragEnd"
+        @pointercancel="onDragEnd"
+      >
         <div class="icon">{{ icon }}</div>
         <div class="titles">
           <div class="title">{{ title }}</div>
@@ -115,6 +180,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     rgba(255, 255, 255, 0.75),
     rgba(255, 255, 255, 0)
   );
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.float-panel.dragging .head {
+  cursor: grabbing;
 }
 
 .icon {

@@ -24,6 +24,8 @@ const props = defineProps<{
   subject: SubjectId;
   mistakes: Mistake[];
   stats: SubjectStat;
+  /** 聊天窗位置，打开时避开它 */
+  avoid?: { x: number; y: number; w: number; h: number } | null;
 }>();
 
 const emit = defineEmits<{
@@ -45,6 +47,13 @@ const selected = computed<Mistake | null>(
 
 const subjectName = computed(() => subjectNameOf(props.subject));
 const chapters = computed<ChapterInfo[]>(() => chaptersOf(props.subject));
+const chapterOptions = computed(() =>
+  chapters.value.map((c) => ({
+    id: c.id,
+    name: c.name,
+    count: props.mistakes.filter((m) => m.chapterId === c.id).length,
+  })),
+);
 
 const filteredMistakes = computed(() =>
   chapterFilter.value === 0
@@ -268,6 +277,7 @@ onBeforeUnmount(() => {
   <FloatingPanel
     :open="props.open"
     :anchor="props.anchor"
+    :avoid="props.avoid ?? null"
     :title="`${subjectName}错题分析`"
     subtitle="数据概览 · 随机复习"
     icon="📊"
@@ -277,18 +287,6 @@ onBeforeUnmount(() => {
     :headless="!!selected"
     @close="onPanelClose"
   >
-    <template #actions>
-      <label v-if="!selected" class="chapter-select-wrap">
-        <select v-model="chapterFilter" class="chapter-select" title="切换章节">
-          <option :value="0">全部章节</option>
-          <option v-for="c in chapters" :key="c.id" :value="c.id">
-            {{ c.name }}
-          </option>
-        </select>
-        <span class="select-chev">▾</span>
-      </label>
-    </template>
-
     <Transition name="panel-page" mode="out-in">
       <MistakeDetail
         v-if="selected"
@@ -301,6 +299,27 @@ onBeforeUnmount(() => {
       />
 
       <div v-else key="analysis" class="analysis-page">
+        <div class="chapter-bar">
+          <button
+            type="button"
+            class="chapter-chip"
+            :class="{ on: chapterFilter === 0 }"
+            @click="chapterFilter = 0"
+          >
+            全部 <em>{{ mistakes.length }}</em>
+          </button>
+          <button
+            v-for="c in chapterOptions"
+            :key="c.id"
+            type="button"
+            class="chapter-chip"
+            :class="{ on: chapterFilter === c.id }"
+            @click="chapterFilter = c.id"
+          >
+            {{ c.name }} <em>{{ c.count }}</em>
+          </button>
+        </div>
+
         <!-- 数字概览：点击后可跳到对应的错题列表 -->
         <div class="stats">
           <button
@@ -444,47 +463,49 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.chapter-select-wrap {
-  position: relative;
+.chapter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.chapter-chip {
   display: inline-flex;
   align-items: center;
-  flex: none;
-}
-
-.chapter-select {
-  appearance: none;
-  -webkit-appearance: none;
-  max-width: 132px;
-  padding: 4px 20px 4px 9px;
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  border-radius: 8px;
-  background: rgba(245, 158, 11, 0.12);
-  outline: none;
-  font: inherit;
+  gap: 4px;
+  padding: 5px 9px;
+  border: 1px solid rgba(43, 50, 66, 0.1);
+  border-radius: 999px;
+  background: #fff;
   font-size: 11px;
-  font-weight: 600;
-  color: #b7791f;
+  color: #5a6377;
   cursor: pointer;
-  text-overflow: ellipsis;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
-.chapter-select:hover {
-  background: rgba(245, 158, 11, 0.18);
+.chapter-chip em {
+  font-style: normal;
+  font-size: 9.5px;
+  color: #a3aab9;
 }
 
-.chapter-select:focus {
-  border-color: rgba(245, 158, 11, 0.55);
-  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.12);
+.chapter-chip:hover {
+  background: rgba(43, 50, 66, 0.04);
 }
 
-.select-chev {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 8px;
-  color: #b7791f;
-  pointer-events: none;
+.chapter-chip.on {
+  border-color: rgba(74, 108, 247, 0.4);
+  background: rgba(74, 108, 247, 0.08);
+  color: #4a6cf7;
+  font-weight: 600;
+}
+
+.chapter-chip.on em {
+  color: #4a6cf7;
 }
 
 /* 数字概览 */

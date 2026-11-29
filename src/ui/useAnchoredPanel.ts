@@ -21,6 +21,8 @@ interface Options {
   offsetX?: number;
   /** 面板底部与桌宠底部的距离 */
   bottomGap?: number;
+  /** 需要避开的浮窗（通常是聊天窗），优先放到它左侧，放不下再放右侧 */
+  avoid?: () => PanelAnchor | null;
 }
 
 /**
@@ -37,7 +39,7 @@ export function useAnchoredPanel(options: Options) {
     const a = options.anchor();
     const offsetX = options.offsetX ?? 172;
 
-    const width = compact.value
+    let width = compact.value
       ? Math.min(options.compactWidth ?? 520, vw - 32)
       : options.width;
     const height = Math.max(
@@ -56,6 +58,28 @@ export function useAnchoredPanel(options: Options) {
 
     let top = a.y + a.h - height - (options.bottomGap ?? 34);
     top = Math.max(48, Math.min(top, vh - height - 16));
+
+    // 有聊天窗时并排放在它左侧 / 右侧，避免盖住正在进行的对话
+    const avoid = options.avoid?.() ?? null;
+    if (avoid) {
+      const gap = 16;
+      const margin = 16;
+      const leftSpace = avoid.x - gap - margin;
+      const rightSpace = vw - (avoid.x + avoid.w) - gap - margin;
+
+      // 两侧都放不下时优先收窄面板，而不是直接压在聊天窗上
+      if (leftSpace < width && rightSpace < width) {
+        const room = Math.max(leftSpace, rightSpace);
+        if (room >= 260) width = Math.min(width, room);
+      }
+
+      const leftOf = avoid.x - gap - width;
+      const rightOf = avoid.x + avoid.w + gap;
+      if (leftOf >= margin) left = leftOf;
+      else if (rightOf + width <= vw - margin) left = rightOf;
+      left = Math.max(margin, Math.min(left, vw - width - margin));
+      top = Math.max(16, Math.min(avoid.y, vh - height - 16));
+    }
 
     return {
       left: `${Math.round(left)}px`,

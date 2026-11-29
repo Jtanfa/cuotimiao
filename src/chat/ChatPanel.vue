@@ -21,6 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   mood: [mood: PetMood];
+  rect: [rect: { x: number; y: number; w: number; h: number }];
   detail: [card: ChatMistakeCardDto];
   recognizeImage: [
     payload: {
@@ -60,6 +61,83 @@ const { panelStyle } = useAnchoredPanel({
   minHeight: 380,
   compactWidth: 520,
 });
+
+/** 标题栏拖动偏移；聊天窗可以在整块屏幕内移动 */
+const dragOffset = reactive({ x: 0, y: 0 });
+const panelDragging = ref(false);
+let dragStartX = 0;
+let dragStartY = 0;
+let dragOriginX = 0;
+let dragOriginY = 0;
+
+const panelPosition = computed(() => {
+  const style = panelStyle.value;
+  return {
+    ...style,
+    left: `calc(${style.left} + ${dragOffset.x}px)`,
+    top: `calc(${style.top} + ${dragOffset.y}px)`,
+  };
+});
+
+function onHeaderDragStart(e: PointerEvent) {
+  if ((e.target as HTMLElement).closest("button, input, textarea, select, a")) {
+    return;
+  }
+  panelDragging.value = true;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+  dragOriginX = dragOffset.x;
+  dragOriginY = dragOffset.y;
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  } catch {
+    /* 合成事件可能没有有效 pointerId */
+  }
+}
+
+function onHeaderDragMove(e: PointerEvent) {
+  if (!panelDragging.value) return;
+  dragOffset.x = dragOriginX + e.clientX - dragStartX;
+  dragOffset.y = dragOriginY + e.clientY - dragStartY;
+}
+
+function onHeaderDragEnd(e: PointerEvent) {
+  if (!panelDragging.value) return;
+  panelDragging.value = false;
+  try {
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  } catch {
+    /* 指针已释放 */
+  }
+}
+
+function emitRect() {
+  const el = shell.value;
+  if (!props.open || !el) return;
+  // 用布局尺寸而不是 getBoundingClientRect，避免进出场动画的 scale 让位置偏小
+  emit("rect", {
+    x: el.offsetLeft,
+    y: el.offsetTop,
+    w: el.offsetWidth,
+    h: el.offsetHeight,
+  });
+}
+
+watch(
+  () => [props.open, props.anchor.x, props.anchor.y, dragOffset.x, dragOffset.y] as const,
+  () => {
+    if (props.open) void nextTick(emitRect);
+  },
+  { immediate: true },
+);
+
+/** 窗口尺寸变化后面板位置会重算，也要同步给其他浮窗做避让 */
+watch(
+  () => [panelStyle.value.left, panelStyle.value.top, panelStyle.value.width, panelStyle.value.height] as const,
+  () => {
+    if (props.open) void nextTick(emitRect);
+  },
+);
 
 const hasPending = computed(() =>
   messages.value.some((m) => m.pendingAction?.status === "pending"),
@@ -393,9 +471,13 @@ watch(
     if (!open) {
       drawerOpen.value = false;
       dragDepth.value = 0;
+      dragOffset.x = 0;
+      dragOffset.y = 0;
       clearPendingImage();
       return;
     }
+    dragOffset.x = 0;
+    dragOffset.y = 0;
     await ensureActive();
     await nextTick();
     inputRef.value?.focus();
@@ -420,7 +502,7 @@ onBeforeUnmount(() => {
       v-if="open"
       ref="shell"
       class="chat"
-      :style="panelStyle"
+      :style="panelPosition"
       @pointerdown.stop
       @paste="onPaste"
       @dragenter.prevent="onDragEnter"
@@ -492,7 +574,14 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <header class="head">
+      <header
+        class="head"
+        :class="{ dragging: panelDragging }"
+        @pointerdown="onHeaderDragStart"
+        @pointermove="onHeaderDragMove"
+        @pointerup="onHeaderDragEnd"
+        @pointercancel="onHeaderDragEnd"
+      >
         <div class="avatar">🐾</div>
         <div class="who">
           <div class="name">
@@ -548,8 +637,8 @@ onBeforeUnmount(() => {
           <div class="empty-emoji">📚</div>
           <p class="empty-title">今天想先解决哪道题？</p>
           <p class="empty-sub">
-            我可以帮你翻错题、讲思路、排复习计划。<br />
-            也可以把题目图片直接拖到我身上，或在输入框里粘贴截图。
+            我可以帮你翻错题、讲思路、排复习计划，<br />
+            也可以直接在输入框里粘贴题目截图。
           </p>
         </div>
 
@@ -1053,6 +1142,13 @@ onBeforeUnmount(() => {
     rgba(255, 255, 255, 0.72),
     rgba(255, 255, 255, 0)
   );
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.head.dragging {
+  cursor: grabbing;
 }
 
 .avatar {

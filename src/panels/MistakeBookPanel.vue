@@ -31,6 +31,8 @@ const props = defineProps<{
   mistakes: Mistake[];
   /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
   filterRequest: PanelFilterRequest;
+  /** 聊天窗位置，打开时避开它 */
+  avoid?: { x: number; y: number; w: number; h: number } | null;
 }>();
 
 const emit = defineEmits<{ close: []; subject: [subject: SubjectId] }>();
@@ -124,7 +126,7 @@ const emptyTitle = computed(() => {
 
 const emptySub = computed(() => {
   if (props.mistakes.length === 0) {
-    return "把题目图片拖到喵身上，就能录进来啦。";
+    return "点桌宠菜单里的「录入」，就能把题目加进来啦。";
   }
   if (chapterMastered.value || activeMistakes.value.length === 0) {
     return "已掌握的题目都在「归档」里，可以随时回去看看。";
@@ -267,6 +269,7 @@ watch(
   <FloatingPanel
     :open="props.open"
     :anchor="props.anchor"
+    :avoid="props.avoid ?? null"
     :title="`${subjectName}错题本`"
     :subtitle="subtitle"
     icon="📒"

@@ -24,6 +24,8 @@ const props = defineProps<{
   mistakes: Mistake[];
   /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
   filterRequest: PanelFilterRequest;
+  /** 聊天窗位置，打开时避开它 */
+  avoid?: { x: number; y: number; w: number; h: number } | null;
 }>();
 
 const emit = defineEmits<{ close: []; subject: [subject: SubjectId] }>();
@@ -183,6 +185,7 @@ watch(
   <FloatingPanel
     :open="open"
     :anchor="anchor"
+    :avoid="avoid ?? null"
     title="已掌握归档"
     :subtitle="subtitle"
     icon="🗂️"
