@@ -130,6 +130,7 @@ src/            前端（Vue 3 + TS）
   api/          HTTP 请求封装（统一响应、错误处理、DTO 映射）
 src-tauri/      Rust 壳
 backend/        Python 服务端（科目 / 错题 / 统计 / 识别 / 聊天）
+scripts/        Windows 构建环境安装脚本
 docs/images/    README 演示截图
 ```
 
@@ -270,17 +271,95 @@ server {
 
 ## 打包
 
-Windows 安装包需要在 Windows 环境构建（macOS / Linux 不能直接产出 `.exe`）：
+Windows 安装包必须在 Windows 上构建（macOS / Linux 不能直接产出 `.exe`）。整个桌面端只是一个 HTTP 客户端，构建机上**不需要** Python、PostgreSQL 或后端代码，后端保持服务器上的部署即可。
+
+### 构建机环境
+
+| 依赖 | 要求 | 用途 |
+| --- | --- | --- |
+| Windows | 10 1809+ / 11，64 位 | 构建与运行 |
+| Node.js | 22 LTS（≥ 22.12，Vite 8 要求） | 前端构建 |
+| Rust | stable MSVC 工具链（≥ 1.85，`edition 2024`） | 编译 Tauri 壳 |
+| Visual Studio Build Tools | 2022，「使用 C++ 的桌面开发」工作负载（MSVC v143 + Windows SDK） | 提供 `link.exe` |
+| WebView2 Runtime | Win11 自带；Win10 装 Evergreen Runtime | 运行界面 |
+| Git | 可选 | 拉取源码 |
+
+可以用 winget 一次装齐（可选）：
 
 ```powershell
-npm ci
-$env:VITE_API_BASE_URL="http://<服务器IP>/api/v1"
-npm run tauri build
+winget install OpenJS.NodeJS.LTS
+winget install Rustlang.Rustup
+winget install Microsoft.VisualStudio.2022.BuildTools `
+  --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install Microsoft.EdgeWebView2Runtime
 ```
 
-`VITE_API_BASE_URL` 在构建时写死，不传则默认连 `127.0.0.1:8100`。
+也可以直接运行仓库里的安装脚本（缺少管理员权限时会自动提权），它会安装 Rust、VS Build Tools 和 WebView2，并检查 Node 版本：
 
-产物：`src-tauri/target/release/bundle/nsis/*.exe`
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
+# 已装 WebView2、只想补 Rust 和 C++ 工具链时
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1 -SkipWebView2
+```
+
+装完确认工具链指向 MSVC（不要用 GNU 工具链）：
+
+```powershell
+rustup default stable-msvc
+node -v      # v22.x
+rustc -V     # 1.85 以上
+```
+
+### 构建步骤
+
+1. 在 Windows 上获取源码。可以直接 `git clone`，也可以从 macOS 同步，但**不要**带 `node_modules`、`src-tauri/target`、`dist`、`.venv`（见文末「说明」）。
+2. 安装前端依赖：
+
+   ```powershell
+   npm ci
+   ```
+
+3. 指定后端地址并构建。`VITE_API_BASE_URL` 在构建时写死进产物：
+
+   ```powershell
+   $env:VITE_API_BASE_URL="http://<服务器IP>/api/v1"
+   npm run tauri build
+   ```
+
+   `tauri build` 会先执行 `npm run build`（`vue-tsc` 类型检查 + `vite build`），再编译 Rust 并打安装包。
+
+4. 只出 NSIS 安装包（跳过 MSI / WiX，构建更快）：
+
+   ```powershell
+   npm run tauri build -- --bundles nsis
+   ```
+
+5. 产物：
+
+   ```text
+   src-tauri/target/release/bundle/nsis/*.exe   # NSIS 安装包
+   src-tauri/target/release/bundle/msi/*.msi    # MSI（targets: all 时才有）
+   ```
+
+   `VITE_API_BASE_URL` 不传时默认连 `http://127.0.0.1:8100/api/v1`。
+
+### 安装与验证
+
+- 在目标机器上运行安装包，桌面上只出现透明无边框的桌宠。
+- 打开「错题」「总结」等面板，能加载出科目和题目，说明 API 地址正确且后端可达。
+- 先在浏览器访问 `http://<服务器IP>/health`，确认这台机器能通；如果安全组按 IP 放行，需要把**这台 Windows 机器的出口 IP** 加进去。
+
+目标机器只需要 Windows 10/11 + WebView2 Runtime，不需要 Node、Rust 或 Python。
+
+### 常见问题
+
+- **`link.exe not found` / 链接失败**：没装 C++ 工作负载，或 Rust 用了 GNU 工具链。装好 Build Tools 后执行 `rustup default stable-msvc`，必要时在「x64 Native Tools Command Prompt」里构建。
+- **安装后白屏、面板请求失败**：检查构建时的 `VITE_API_BASE_URL`（协议、端口、`/api/v1` 后缀），以及服务器 `/health` 是否可达。
+- **首次构建卡住或失败**：Tauri 会联网下载 NSIS / WiX 到 `%LOCALAPPDATA%\tauri`，需要外网；离线环境可预先放好，或只构建 NSIS。
+- **MSI 打包失败**：直接用 `--bundles nsis`，NSIS 的兼容性更好。
+- **SmartScreen 提示未知发布者**：安装包未签名，属于正常现象；正式分发可加代码签名证书。
+- **目标机器没网**：默认 WebView2 安装器需要联网下载。可在 `tauri.conf.json` 的 `bundle.windows.webviewInstallMode` 改成 `offlineInstaller`，代价是安装包增大约 100 MB。
+- **只想换后端地址**：环境变量只在构建时生效，改地址必须重新打包，不能装完后在界面里改。
 
 ## 说明
 
