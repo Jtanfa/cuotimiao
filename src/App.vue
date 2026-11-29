@@ -33,7 +33,9 @@ import {
 import {
   captureScreen,
   screenshotErrorText,
+  type ScreenshotResult,
 } from "./desktop/screenshot";
+import ScreenshotOverlay from "./desktop/ScreenshotOverlay.vue";
 import { setupOverlayClickThrough } from "./desktop/overlay";
 import type { PanelName } from "./ui/types";
 
@@ -42,14 +44,16 @@ const { mood, bubble, say, setMood } = usePetState();
 /** 聊天窗独立开关，打开错题 / 归档 / 总结时不会被替换掉 */
 const chatOpen = ref(false);
 const activePanel = ref<PanelName>(null);
-/** 聊天窗的实际矩形，用来让其他浮窗和录入框并排避让 */
-const chatRect = ref<{ x: number; y: number; w: number; h: number } | null>(null);
+/** 所有浮窗共享的左上角位置：拖动任意一个窗口，其余窗口一起移动 */
+const panelDock = ref<{ x: number; y: number } | null>(null);
 /** 桌宠脚下菜单里的学科，只由桌宠菜单自己切换 */
 const subjectId = ref<SubjectId>(0);
 /** 错题本自己的学科筛选，和桌宠菜单互不影响 */
 const bookSubjectId = ref<SubjectId>(0);
 /** 归档页自己的学科筛选；每次打开默认跟随桌宠脚下的学科 */
 const archiveSubjectId = ref<SubjectId>(0);
+/** 总结页自己的学科筛选 */
+const analysisSubjectId = ref<SubjectId>(0);
 /** 列表页的章节 / 时间筛选请求；nonce 变化时面板重新应用 */
 const bookFilter = ref<PanelFilterRequest>({
   chapterId: 0,
@@ -72,16 +76,19 @@ function nextFilter(
 }
 const petRect = ref({ x: 0, y: 0, w: 288, h: 388 });
 
-const subjectName = computed(() => subjectNameOf(subjectId.value));
-const mistakes = computed(() => subjectStore.mistakes[subjectId.value] ?? []);
 const bookMistakes = computed(
   () => subjectStore.mistakes[bookSubjectId.value] ?? [],
 );
 const archiveMistakes = computed(
   () => subjectStore.mistakes[archiveSubjectId.value] ?? [],
 );
-const stats = computed(
-  () => subjectStore.stats[subjectId.value] ?? createEmptyStats(subjectName.value),
+const analysisMistakes = computed(
+  () => subjectStore.mistakes[analysisSubjectId.value] ?? [],
+);
+const analysisStats = computed(
+  () =>
+    subjectStore.stats[analysisSubjectId.value] ??
+    createEmptyStats(subjectNameOf(analysisSubjectId.value)),
 );
 
 /** 桌宠切换科目时，重新拉取该科目的错题和统计 */
@@ -101,6 +108,7 @@ watch(
     subjectId.value = first.id;
     bookSubjectId.value = first.id;
     archiveSubjectId.value = first.id;
+    analysisSubjectId.value = first.id;
     pickerDefaultSubject.value = first.id;
   },
 );
@@ -116,20 +124,12 @@ interface PendingSubmission {
   file: File | null;
 }
 
-interface RectBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 const pending = ref<PendingSubmission | null>(null);
 const pickerOpen = ref(false);
 const pickerDefaultSubject = ref<SubjectId>(0);
-/** 从聊天窗打开录入框时，把聊天窗的位置传进去，尽量并排显示不相互遮挡 */
-const pickerAvoid = ref<RectBox | null>(null);
-/** 确认页也沿用同一块避让区域，识别完成后仍然和聊天窗并排 */
-const reviewAvoid = ref<RectBox | null>(null);
+/** 原生截图抓到的整屏画面，交给框选层裁剪 */
+const shotOpen = ref(false);
+const shotImage = ref<string | null>(null);
 
 interface RecognitionDraft {
   subjectId: SubjectId;
@@ -172,7 +172,8 @@ function cleanupPending() {
   }
   pending.value = null;
   pickerOpen.value = false;
-  pickerAvoid.value = null;
+  shotOpen.value = false;
+  shotImage.value = null;
   dialogError.value = "";
 }
 
@@ -182,7 +183,6 @@ function discardReview() {
     URL.revokeObjectURL(review.value.objectUrl);
   }
   review.value = null;
-  reviewAvoid.value = null;
 }
 
 function armLockTimeout(id: number) {
@@ -229,9 +229,26 @@ function openChat() {
 
 function closeChat() {
   chatOpen.value = false;
-  chatRect.value = null;
   setMood("idle");
 }
+
+/** 所有浮窗共用一个位置，拖动任意一个都会带动其余窗口 */
+function onPanelMove(pos: { x: number; y: number }) {
+  panelDock.value = pos;
+}
+
+/** 全部关掉后清空共享位置，下次从桌宠旁边重新打开 */
+watch(
+  () => [chatOpen.value, activePanel.value, pickerOpen.value, review.value],
+  () => {
+    const anyOpen =
+      chatOpen.value ||
+      activePanel.value !== null ||
+      pickerOpen.value ||
+      review.value !== null;
+    if (!anyOpen) panelDock.value = null;
+  },
+);
 
 function closePanel() {
   activePanel.value = null;
@@ -263,7 +280,9 @@ function togglePanel(name: Exclude<PanelName, null>) {
     archiveFilter.value = nextFilter();
     void loadMistakes(archiveSubjectId.value, true);
   } else if (name === "analysis") {
-    void fetchStats(subjectId.value);
+    analysisSubjectId.value = subjectId.value;
+    void loadMistakes(analysisSubjectId.value, true);
+    void fetchStats(analysisSubjectId.value);
   }
   activePanel.value = name;
 }
@@ -279,6 +298,13 @@ function changeArchiveSubject(id: SubjectId) {
   void loadMistakes(id, true);
 }
 
+/** 总结页内切换科目：只换分析对象，不改桌宠脚下的学科 */
+function changeAnalysisSubject(id: SubjectId) {
+  analysisSubjectId.value = id;
+  void loadMistakes(id, true);
+  void fetchStats(id);
+}
+
 /** 数据分析点击统计卡：带着科目 / 章节（和今日条件）跳到错题本或归档 */
 function onAnalysisJump(payload: {
   target: "book" | "archive";
@@ -286,7 +312,7 @@ function onAnalysisJump(payload: {
   today: boolean;
 }) {
   if (payload.target === "book") {
-    bookSubjectId.value = subjectId.value;
+    bookSubjectId.value = analysisSubjectId.value;
     bookFilter.value = nextFilter(
       payload.chapterId,
       payload.today ? presetRange("today") : null,
@@ -294,7 +320,7 @@ function onAnalysisJump(payload: {
     void loadMistakes(bookSubjectId.value, true);
     activePanel.value = "book";
   } else {
-    archiveSubjectId.value = subjectId.value;
+    archiveSubjectId.value = analysisSubjectId.value;
     archiveFilter.value = nextFilter(payload.chapterId, null);
     void loadMistakes(archiveSubjectId.value, true);
     activePanel.value = "archive";
@@ -362,7 +388,6 @@ function startSubmission(
   preview: string | null,
   objectUrl: string | null,
   file: File | null = null,
-  avoid: RectBox | null = null,
 ): boolean {
   if (review.value) {
     say("先把刚才识别出的题目确认一下哦～", 2800);
@@ -379,8 +404,6 @@ function startSubmission(
 
   pending.value = { label, source, preview, objectUrl, file };
   pickerDefaultSubject.value = subjectId.value;
-  // 聊天窗开着时，录入框默认并排放在聊天窗旁边
-  pickerAvoid.value = avoid ?? (chatOpen.value ? chatRect.value : null);
   pickerOpen.value = true;
   dialogError.value = "";
   setMood("idle");
@@ -470,9 +493,6 @@ function onTargetConfirm(target: TargetSelection) {
 
   pickerOpen.value = false;
   pending.value = null;
-  // 识别 / 确认期间保留已经打开的聊天窗和列表页
-  reviewAvoid.value = pickerAvoid.value;
-  pickerAvoid.value = null;
 
   void runRecognition(target, task, preview, objectUrl, file);
 }
@@ -488,9 +508,7 @@ function onManualRecord(target: TargetSelection) {
     return;
   }
 
-  const avoid = pickerAvoid.value;
   cleanupPending();
-  reviewAvoid.value = avoid;
 
   review.value = {
     subjectId: target.subjectId,
@@ -513,7 +531,7 @@ function onManualRecord(target: TargetSelection) {
     },
   };
 
-  // 手动录入同样保留已打开的聊天窗和列表页，确认页并排显示
+  // 手动录入同样保留已打开的聊天窗和列表页
   setMood("idle");
   say("手动录入也可以，填好题干和答案就行～", 3200);
 }
@@ -522,7 +540,6 @@ function onManualRecord(target: TargetSelection) {
 async function onReviewConfirm(values: RecognitionResult) {
   const draft = review.value;
   if (!draft) return;
-  const fromChat = reviewAvoid.value !== null;
 
   try {
     await addMistake({
@@ -550,7 +567,7 @@ async function onReviewConfirm(values: RecognitionResult) {
   setMood("happy", 2400);
   say(`「${values.topic || draft.chapterName}」已经加入错题本啦～`, 3400);
   // 从聊天窗发起的识别结束后仍然回到聊天，不抢走正在进行的对话
-  if (!fromChat) activePanel.value = "book";
+  if (!chatOpen.value) activePanel.value = "book";
 }
 
 /** 取消确认：丢弃这次识别结果 */
@@ -593,24 +610,15 @@ async function onDialogCapture() {
   capturing.value = true;
   dialogError.value = "";
   setMood("thinking");
-  say("准备截图…在弹出的窗口里选题目所在的屏幕或窗口", 3200);
+  say("正在抓取屏幕，稍等一下～", 3000);
 
   try {
-    const result = await captureScreen();
-    const current = pending.value;
-    if (!current) return;
-
-    if (current.objectUrl) {
-      URL.revokeObjectURL(current.objectUrl);
-      current.objectUrl = null;
-    }
-    current.preview = result.dataUrl;
-    current.label = "屏幕截图";
-    current.source = "shot";
-    current.file = result.file;
-
-    setMood("happy", 1400);
-    say("截好啦，选好科目章节就开始识别～", 2600);
+    const dataUrl = await captureScreen();
+    if (!pending.value) return;
+    shotImage.value = dataUrl;
+    shotOpen.value = true;
+    setMood("idle");
+    say("拖动鼠标框选题目所在的区域吧～", 3600);
   } catch (err) {
     const text = screenshotErrorText(err);
     dialogError.value = text;
@@ -619,6 +627,32 @@ async function onDialogCapture() {
   } finally {
     capturing.value = false;
   }
+}
+
+/** 框选完成：把裁剪后的图片放回录入框预览 */
+function onShotDone(result: ScreenshotResult) {
+  shotOpen.value = false;
+  shotImage.value = null;
+
+  const current = pending.value;
+  if (!current) return;
+
+  if (current.objectUrl) URL.revokeObjectURL(current.objectUrl);
+  current.objectUrl = null;
+  current.preview = result.dataUrl;
+  current.label = "屏幕截图";
+  current.source = "shot";
+  current.file = result.file;
+
+  setMood("happy", 1400);
+  say("截好啦，选好科目章节就开始识别～", 2600);
+}
+
+function onShotCancel() {
+  shotOpen.value = false;
+  shotImage.value = null;
+  setMood("idle");
+  say("这次先不截图，需要时再点「截图」就好～", 3000);
 }
 
 /** 录入框里上传本地图片：直接替换上方预览，截图后同样走这里赋值 */
@@ -651,11 +685,8 @@ function onChatMood(next: PetMood) {
 }
 
 /** 聊天框拖入或粘贴图片后选择「是」：并排打开录入框，不覆盖聊天窗 */
-function onChatRecognizeImage(payload: {
-  file: File;
-  rect: RectBox | null;
-}) {
-  const { file, rect } = payload;
+function onChatRecognizeImage(payload: { file: File }) {
+  const { file } = payload;
   if (!file.type.startsWith("image/")) return;
   const url = URL.createObjectURL(file);
   if (
@@ -665,7 +696,6 @@ function onChatRecognizeImage(payload: {
       url,
       url,
       file,
-      rect,
     )
   ) {
     URL.revokeObjectURL(url);
@@ -750,9 +780,10 @@ onBeforeUnmount(() => {
     :open="chatOpen"
     :anchor="petRect"
     :subject="subjectId"
+    :dock="panelDock"
     @close="closeChat"
     @mood="onChatMood"
-    @rect="chatRect = $event"
+    @move="onPanelMove"
     @detail="onChatDetail"
     @recognize-image="onChatRecognizeImage"
   />
@@ -760,32 +791,36 @@ onBeforeUnmount(() => {
   <MistakeBookPanel
     :open="activePanel === 'book'"
     :anchor="petRect"
-    :avoid="chatRect"
+    :dock="panelDock"
     :subject="bookSubjectId"
     :mistakes="bookMistakes"
     :filter-request="bookFilter"
     @subject="changeBookSubject"
+    @move="onPanelMove"
     @close="closePanel"
   />
 
   <ArchivePanel
     :open="activePanel === 'archive'"
     :anchor="petRect"
-    :avoid="chatRect"
+    :dock="panelDock"
     :subject="archiveSubjectId"
     :mistakes="archiveMistakes"
     :filter-request="archiveFilter"
     @subject="changeArchiveSubject"
+    @move="onPanelMove"
     @close="closePanel"
   />
 
   <AnalysisPanel
     :open="activePanel === 'analysis'"
     :anchor="petRect"
-    :avoid="chatRect"
-    :subject="subjectId"
-    :mistakes="mistakes"
-    :stats="stats"
+    :dock="panelDock"
+    :subject="analysisSubjectId"
+    :mistakes="analysisMistakes"
+    :stats="analysisStats"
+    @subject="changeAnalysisSubject"
+    @move="onPanelMove"
     @close="closePanel"
     @jump="onAnalysisJump"
   />
@@ -797,12 +832,13 @@ onBeforeUnmount(() => {
     :default-subject="pickerDefaultSubject"
     :capturing="capturing"
     :capture-error="dialogError"
-    :avoid="pickerAvoid"
+    :dock="panelDock"
     @cancel="onTargetCancel"
     @capture="onDialogCapture"
     @upload="onDialogUpload"
     @confirm="onTargetConfirm"
     @manual="onManualRecord"
+    @move="onPanelMove"
   />
 
   <RecognitionReview
@@ -812,8 +848,16 @@ onBeforeUnmount(() => {
     :preview="review?.preview ?? null"
     :mode="review?.mode ?? 'recognize'"
     :sample="review?.sample ?? null"
-    :avoid="reviewAvoid"
+    :dock="panelDock"
     @cancel="onReviewCancel"
     @confirm="onReviewConfirm"
+    @move="onPanelMove"
+  />
+
+  <ScreenshotOverlay
+    :open="shotOpen"
+    :image="shotImage"
+    @cancel="onShotCancel"
+    @done="onShotDone"
   />
 </template>

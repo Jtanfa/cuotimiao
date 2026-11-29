@@ -7,6 +7,11 @@ export interface PanelAnchor {
   h: number;
 }
 
+export interface DockPoint {
+  x: number;
+  y: number;
+}
+
 interface Options {
   /** 取桌宠当前矩形（响应式） */
   anchor: () => PanelAnchor;
@@ -21,31 +26,42 @@ interface Options {
   offsetX?: number;
   /** 面板底部与桌宠底部的距离 */
   bottomGap?: number;
-  /** 需要避开的浮窗（通常是聊天窗），优先放到它左侧，放不下再放右侧 */
-  avoid?: () => PanelAnchor | null;
+  /** 所有浮窗共享的位置；有值时直接叠加在这里 */
+  dock?: () => DockPoint | null;
 }
 
 /**
  * 浮窗定位：默认贴在桌宠左侧，放不下就翻到右侧；
  * 高度不够时向上收缩，并始终留在视口内。
+ * 传入 dock 时以共享位置为准，让聊天窗和各个面板叠在一起。
  */
 export function useAnchoredPanel(options: Options) {
   const viewport = ref({ w: window.innerWidth, h: window.innerHeight });
 
   const compact = computed(() => viewport.value.w < 920);
 
-  const panelStyle = computed(() => {
+  const panelBox = computed(() => {
     const { w: vw, h: vh } = viewport.value;
-    const a = options.anchor();
-    const offsetX = options.offsetX ?? 172;
-
-    let width = compact.value
+    const width = compact.value
       ? Math.min(options.compactWidth ?? 520, vw - 32)
       : options.width;
     const height = Math.max(
       options.minHeight ?? 380,
       Math.min(options.height, vh - 96),
     );
+
+    const dock = options.dock?.() ?? null;
+    if (dock) {
+      return {
+        x: Math.round(Math.max(8, Math.min(dock.x, vw - width - 8))),
+        y: Math.round(Math.max(8, Math.min(dock.y, vh - height - 8))),
+        w: Math.round(width),
+        h: Math.round(height),
+      };
+    }
+
+    const a = options.anchor();
+    const offsetX = options.offsetX ?? 172;
 
     let left: number;
     if (compact.value) {
@@ -59,33 +75,21 @@ export function useAnchoredPanel(options: Options) {
     let top = a.y + a.h - height - (options.bottomGap ?? 34);
     top = Math.max(48, Math.min(top, vh - height - 16));
 
-    // 有聊天窗时并排放在它左侧 / 右侧，避免盖住正在进行的对话
-    const avoid = options.avoid?.() ?? null;
-    if (avoid) {
-      const gap = 16;
-      const margin = 16;
-      const leftSpace = avoid.x - gap - margin;
-      const rightSpace = vw - (avoid.x + avoid.w) - gap - margin;
-
-      // 两侧都放不下时优先收窄面板，而不是直接压在聊天窗上
-      if (leftSpace < width && rightSpace < width) {
-        const room = Math.max(leftSpace, rightSpace);
-        if (room >= 260) width = Math.min(width, room);
-      }
-
-      const leftOf = avoid.x - gap - width;
-      const rightOf = avoid.x + avoid.w + gap;
-      if (leftOf >= margin) left = leftOf;
-      else if (rightOf + width <= vw - margin) left = rightOf;
-      left = Math.max(margin, Math.min(left, vw - width - margin));
-      top = Math.max(16, Math.min(avoid.y, vh - height - 16));
-    }
-
     return {
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      width: `${Math.round(width)}px`,
-      height: `${Math.round(height)}px`,
+      x: Math.round(left),
+      y: Math.round(top),
+      w: Math.round(width),
+      h: Math.round(height),
+    };
+  });
+
+  const panelStyle = computed(() => {
+    const box = panelBox.value;
+    return {
+      left: `${box.x}px`,
+      top: `${box.y}px`,
+      width: `${box.w}px`,
+      height: `${box.h}px`,
     };
   });
 
@@ -96,5 +100,5 @@ export function useAnchoredPanel(options: Options) {
   onMounted(() => window.addEventListener("resize", onResize));
   onBeforeUnmount(() => window.removeEventListener("resize", onResize));
 
-  return { viewport, compact, panelStyle };
+  return { viewport, compact, panelBox, panelStyle };
 }

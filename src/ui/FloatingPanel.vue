@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useAnchoredPanel, type PanelAnchor } from "./useAnchoredPanel";
 
 const props = withDefaults(
@@ -15,8 +15,8 @@ const props = withDefaults(
     minHeight?: number;
     /** 详情页等场景只保留右上角关闭按钮 */
     headless?: boolean;
-    /** 需要避开的浮窗（聊天窗） */
-    avoid?: PanelAnchor | null;
+    /** 所有浮窗共享的位置（叠加显示） */
+    dock?: { x: number; y: number } | null;
   }>(),
   {
     subtitle: "",
@@ -26,37 +26,30 @@ const props = withDefaults(
     height: 620,
     minHeight: 380,
     headless: false,
-    avoid: null,
+    dock: null,
   },
 );
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+  close: [];
+  move: [pos: { x: number; y: number }];
+}>();
 
-const { panelStyle } = useAnchoredPanel({
+const { panelBox, panelStyle } = useAnchoredPanel({
   anchor: () => props.anchor,
   width: props.width,
   height: props.height,
   minHeight: props.minHeight,
   compactWidth: 520,
-  avoid: () => props.avoid,
+  dock: () => props.dock,
 });
 
-/** 标题栏拖动偏移，位置仍由锚点计算，拖动只是叠加一层偏移 */
-const drag = reactive({ x: 0, y: 0 });
+/** 拖动标题栏：把新位置交给父组件，让所有浮窗一起移动 */
 const dragging = ref(false);
 let startX = 0;
 let startY = 0;
 let originX = 0;
 let originY = 0;
-
-const panelPosition = computed(() => {
-  const style = panelStyle.value;
-  return {
-    ...style,
-    left: `calc(${style.left} + ${drag.x}px)`,
-    top: `calc(${style.top} + ${drag.y}px)`,
-  };
-});
 
 function onDragStart(e: PointerEvent) {
   if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) {
@@ -65,8 +58,8 @@ function onDragStart(e: PointerEvent) {
   dragging.value = true;
   startX = e.clientX;
   startY = e.clientY;
-  originX = drag.x;
-  originY = drag.y;
+  originX = panelBox.value.x;
+  originY = panelBox.value.y;
   try {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   } catch {
@@ -76,8 +69,10 @@ function onDragStart(e: PointerEvent) {
 
 function onDragMove(e: PointerEvent) {
   if (!dragging.value) return;
-  drag.x = originX + e.clientX - startX;
-  drag.y = originY + e.clientY - startY;
+  emit("move", {
+    x: originX + e.clientX - startX,
+    y: originY + e.clientY - startY,
+  });
 }
 
 function onDragEnd(e: PointerEvent) {
@@ -98,9 +93,12 @@ watch(
   () => props.open,
   (open) => {
     if (open) {
-      drag.x = 0;
-      drag.y = 0;
       window.addEventListener("keydown", onKeydown);
+      // 打开时把自然位置登记为共享位置，后面的窗口直接叠上来
+      void nextTick(() => {
+        if (!props.open) return;
+        emit("move", { x: panelBox.value.x, y: panelBox.value.y });
+      });
     } else {
       window.removeEventListener("keydown", onKeydown);
     }
@@ -116,7 +114,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       v-if="open"
       class="float-panel"
       :class="[`tone-${tone}`, { dragging }]"
-      :style="panelPosition"
+      :style="panelStyle"
       @pointerdown.stop
       @pointerup.stop
     >
@@ -137,7 +135,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <button class="close" title="关闭" @click="emit('close')">✕</button>
       </header>
 
-      <header v-else class="headless">
+      <header
+        v-else
+        class="headless"
+        @pointerdown="onDragStart"
+        @pointermove="onDragMove"
+        @pointerup="onDragEnd"
+        @pointercancel="onDragEnd"
+      >
         <button class="close" title="关闭" @click="emit('close')">✕</button>
       </header>
 
@@ -155,7 +160,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 <style scoped>
 .float-panel {
   position: fixed;
-  z-index: 55;
+  z-index: 70;
   display: flex;
   flex-direction: column;
   border-radius: 20px;
@@ -246,6 +251,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   flex: none;
   justify-content: flex-end;
   padding: 8px 10px 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.float-panel.dragging .headless {
+  cursor: grabbing;
 }
 
 .body {

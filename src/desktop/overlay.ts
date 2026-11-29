@@ -3,7 +3,7 @@ import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 
 /** 这些区域需要接收鼠标事件，其余透明区域点击穿透到桌面 */
 const INTERACTIVE_SELECTOR =
-  ".pet-widget, .float-panel, .chat, .picker, .review";
+  ".pet-widget, .float-panel, .chat, .picker, .review, .shot-layer";
 
 /**
  * 全屏透明窗口的点击穿透：

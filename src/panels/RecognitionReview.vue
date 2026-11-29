@@ -12,15 +12,16 @@ const props = withDefaults(
     sample: RecognitionResult | null;
     /** 手动录入时不显示识别相关文案，并可切换题型 */
     mode?: "recognize" | "manual";
-    /** 打开确认页时不要盖住的窗口（例如聊天窗），传了就和它并排显示 */
-    avoid?: { x: number; y: number; w: number; h: number } | null;
+    /** 所有浮窗共享的位置（叠加显示） */
+    dock?: { x: number; y: number } | null;
   }>(),
-  { mode: "recognize", avoid: null },
+  { mode: "recognize", dock: null },
 );
 
 const emit = defineEmits<{
   cancel: [];
   confirm: [values: RecognitionResult];
+  move: [pos: { x: number; y: number }];
 }>();
 
 const form = reactive<RecognitionResult>({
@@ -53,36 +54,20 @@ function clamp(value: number, min: number, max: number) {
 
 function resetPosition() {
   const margin = 12;
-  const gap = 14;
   const fullWidth = Math.min(600, window.innerWidth - 32);
   const maxHeight = Math.min(760, window.innerHeight - 48);
-  const avoid = props.avoid;
+  size.w = fullWidth;
 
-  if (!avoid) {
-    size.w = fullWidth;
-    pos.x = Math.max(16, Math.round((window.innerWidth - fullWidth) / 2));
-    pos.y = Math.max(24, Math.round((window.innerHeight - maxHeight) / 2));
+  const dock = props.dock;
+  if (dock) {
+    // 和其他浮窗叠在同一位置
+    pos.x = clamp(Math.round(dock.x), margin, window.innerWidth - fullWidth - margin);
+    pos.y = clamp(Math.round(dock.y), 24, window.innerHeight - maxHeight - margin);
     return;
   }
 
-  // 放到聊天窗的右侧或左侧，两个窗口并排显示，互不遮挡
-  const leftSpace = Math.round(avoid.x - gap - margin);
-  const rightSpace = Math.round(
-    window.innerWidth - (avoid.x + avoid.w) - gap - margin,
-  );
-  const minWidth = 330;
-  if (rightSpace >= minWidth && rightSpace >= leftSpace) {
-    size.w = Math.min(fullWidth, rightSpace);
-    pos.x = Math.round(avoid.x + avoid.w + gap);
-  } else if (leftSpace >= minWidth) {
-    size.w = Math.min(fullWidth, leftSpace);
-    pos.x = Math.round(avoid.x - gap - size.w);
-  } else {
-    // 窗口太窄，放不下两个并排窗口，只能居中
-    size.w = fullWidth;
-    pos.x = Math.max(margin, Math.round((window.innerWidth - fullWidth) / 2));
-  }
-  pos.y = clamp(Math.round(avoid.y), 24, window.innerHeight - maxHeight - margin);
+  pos.x = Math.max(16, Math.round((window.innerWidth - fullWidth) / 2));
+  pos.y = Math.max(24, Math.round((window.innerHeight - maxHeight) / 2));
 }
 
 function onDragStart(e: PointerEvent) {
@@ -101,14 +86,18 @@ function onDragStart(e: PointerEvent) {
 
 function onDragMove(e: PointerEvent) {
   if (!dragging.value) return;
-  pos.x = Math.min(
-    Math.max(originX + e.clientX - startX, 8),
-    window.innerWidth - 80,
+  const maxHeight = Math.min(760, window.innerHeight - 48);
+  pos.x = clamp(
+    originX + e.clientX - startX,
+    8,
+    window.innerWidth - size.w - 8,
   );
-  pos.y = Math.min(
-    Math.max(originY + e.clientY - startY, 40),
-    window.innerHeight - 80,
+  pos.y = clamp(
+    originY + e.clientY - startY,
+    40,
+    window.innerHeight - maxHeight - 8,
   );
+  emit("move", { x: pos.x, y: pos.y });
 }
 
 function onDragEnd(e: PointerEvent) {
@@ -292,9 +281,10 @@ watch(
 );
 
 watch(
-  () => props.avoid,
+  () => props.dock,
   () => {
-    if (props.open) resetPosition();
+    // 其他窗口被拖动时，确认页跟着一起走
+    if (props.open && !dragging.value) resetPosition();
   },
 );
 

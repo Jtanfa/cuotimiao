@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import FloatingPanel from "../ui/FloatingPanel.vue";
 import ProgressBadge from "./ProgressBadge.vue";
+import SubjectPicker from "./SubjectPicker.vue";
 import MistakeSummary from "./MistakeSummary.vue";
 import MistakeAnswers from "./MistakeAnswers.vue";
 import MistakeDetail from "./MistakeDetail.vue";
@@ -24,12 +25,14 @@ const props = defineProps<{
   subject: SubjectId;
   mistakes: Mistake[];
   stats: SubjectStat;
-  /** 聊天窗位置，打开时避开它 */
-  avoid?: { x: number; y: number; w: number; h: number } | null;
+  /** 所有浮窗共享的位置（叠加显示） */
+  dock?: { x: number; y: number } | null;
 }>();
 
 const emit = defineEmits<{
   close: [];
+  subject: [subject: SubjectId];
+  move: [pos: { x: number; y: number }];
   jump: [
     payload: { target: "book" | "archive"; chapterId: number; today: boolean },
   ];
@@ -277,7 +280,7 @@ onBeforeUnmount(() => {
   <FloatingPanel
     :open="props.open"
     :anchor="props.anchor"
-    :avoid="props.avoid ?? null"
+    :dock="props.dock ?? null"
     :title="`${subjectName}错题分析`"
     subtitle="数据概览 · 随机复习"
     icon="📊"
@@ -286,7 +289,15 @@ onBeforeUnmount(() => {
     :height="700"
     :headless="!!selected"
     @close="onPanelClose"
+    @move="emit('move', $event)"
   >
+    <template #actions>
+      <SubjectPicker
+        v-if="!selected"
+        :subject="subject"
+        @select="emit('subject', $event)"
+      />
+    </template>
     <Transition name="panel-page" mode="out-in">
       <MistakeDetail
         v-if="selected"

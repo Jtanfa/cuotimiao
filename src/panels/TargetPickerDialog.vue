@@ -26,15 +26,15 @@ const props = withDefaults(
     defaultSubject: SubjectId;
     capturing?: boolean;
     captureError?: string;
-    /** 打开录入框时不要盖住的窗口（例如聊天窗） */
-    avoid?: { x: number; y: number; w: number; h: number } | null;
+    /** 所有浮窗共享的位置（叠加显示） */
+    dock?: { x: number; y: number } | null;
   }>(),
   {
     preview: null,
     label: "",
     capturing: false,
     captureError: "",
-    avoid: null,
+    dock: null,
   },
 );
 
@@ -44,6 +44,7 @@ const emit = defineEmits<{
   upload: [file: File];
   confirm: [target: TargetSelection];
   manual: [target: TargetSelection];
+  move: [pos: { x: number; y: number }];
 }>();
 
 const selectedSubject = ref(0);
@@ -101,37 +102,20 @@ function clamp(value: number, min: number, max: number) {
 
 function resetPosition() {
   const margin = 12;
-  const gap = 14;
   const fullWidth = Math.min(520, window.innerWidth - 32);
   const height = Math.min(620, window.innerHeight - 96);
-  const centeredY = Math.max(48, Math.round((window.innerHeight - height) / 2));
-  const avoid = props.avoid;
+  size.w = fullWidth;
 
-  if (!avoid) {
-    size.w = fullWidth;
-    pos.x = Math.max(16, Math.round((window.innerWidth - fullWidth) / 2));
-    pos.y = centeredY;
+  const dock = props.dock;
+  if (dock) {
+    // 和其他浮窗叠在同一位置
+    pos.x = clamp(Math.round(dock.x), margin, window.innerWidth - fullWidth - margin);
+    pos.y = clamp(Math.round(dock.y), 48, window.innerHeight - height - margin);
     return;
   }
 
-  // 优先放到聊天窗的右侧或左侧，两个窗口并排显示，互不遮挡
-  const leftSpace = Math.round(avoid.x - gap - margin);
-  const rightSpace = Math.round(
-    window.innerWidth - (avoid.x + avoid.w) - gap - margin,
-  );
-  const minWidth = 330;
-  if (rightSpace >= minWidth && rightSpace >= leftSpace) {
-    size.w = Math.min(fullWidth, rightSpace);
-    pos.x = Math.round(avoid.x + avoid.w + gap);
-  } else if (leftSpace >= minWidth) {
-    size.w = Math.min(fullWidth, leftSpace);
-    pos.x = Math.round(avoid.x - gap - size.w);
-  } else {
-    // 窗口太窄，放不下两个并排窗口，只能居中
-    size.w = fullWidth;
-    pos.x = Math.max(margin, Math.round((window.innerWidth - fullWidth) / 2));
-  }
-  pos.y = clamp(Math.round(avoid.y), 48, window.innerHeight - height - margin);
+  pos.x = Math.max(margin, Math.round((window.innerWidth - fullWidth) / 2));
+  pos.y = Math.max(48, Math.round((window.innerHeight - height) / 2));
 }
 
 function onDragStart(e: PointerEvent) {
@@ -150,14 +134,18 @@ function onDragStart(e: PointerEvent) {
 
 function onDragMove(e: PointerEvent) {
   if (!dragging.value) return;
-  pos.x = Math.min(
-    Math.max(originX + e.clientX - startX, 8),
-    window.innerWidth - 80,
+  const height = Math.min(620, window.innerHeight - 96);
+  pos.x = clamp(
+    originX + e.clientX - startX,
+    8,
+    window.innerWidth - size.w - 8,
   );
-  pos.y = Math.min(
-    Math.max(originY + e.clientY - startY, 40),
-    window.innerHeight - 80,
+  pos.y = clamp(
+    originY + e.clientY - startY,
+    40,
+    window.innerHeight - height - 8,
   );
+  emit("move", { x: pos.x, y: pos.y });
 }
 
 function onDragEnd(e: PointerEvent) {
@@ -303,6 +291,14 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => props.dock,
+  () => {
+    // 其他窗口被拖动时，录入框跟着一起走
+    if (props.open && !dragging.value) resetPosition();
+  },
+);
+
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown, true);
   window.removeEventListener("resize", resetPosition);
@@ -374,7 +370,7 @@ onMounted(() => {
             </span>
             <span class="upload-title">上传图片</span>
             <span class="upload-hint">
-              点这里选择题目图片，或点下方「截图」抓屏
+              点这里选择题目图片，或点下方「截图」框选题目
             </span>
           </button>
 

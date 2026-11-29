@@ -16,19 +16,16 @@ const props = defineProps<{
   anchor: { x: number; y: number; w: number; h: number };
   /** 桌宠当前科目，发消息时一起带给 agent 做上下文 */
   subject: number;
+  /** 所有浮窗共享的位置（叠加显示） */
+  dock?: { x: number; y: number } | null;
 }>();
 
 const emit = defineEmits<{
   close: [];
   mood: [mood: PetMood];
-  rect: [rect: { x: number; y: number; w: number; h: number }];
   detail: [card: ChatMistakeCardDto];
-  recognizeImage: [
-    payload: {
-      file: File;
-      rect: { x: number; y: number; w: number; h: number } | null;
-    },
-  ];
+  move: [pos: { x: number; y: number }];
+  recognizeImage: [payload: { file: File }];
 }>();
 
 const {
@@ -54,30 +51,21 @@ const drawerOpen = ref(false);
 const listRef = ref<HTMLDivElement>();
 const inputRef = ref<HTMLTextAreaElement>();
 
-const { panelStyle } = useAnchoredPanel({
+const { panelBox, panelStyle } = useAnchoredPanel({
   anchor: () => props.anchor,
   width: 396,
   height: 566,
   minHeight: 380,
   compactWidth: 520,
+  dock: () => props.dock ?? null,
 });
 
-/** 标题栏拖动偏移；聊天窗可以在整块屏幕内移动 */
-const dragOffset = reactive({ x: 0, y: 0 });
+/** 拖动标题栏：把新位置交给父组件，让所有浮窗一起移动 */
 const panelDragging = ref(false);
 let dragStartX = 0;
 let dragStartY = 0;
 let dragOriginX = 0;
 let dragOriginY = 0;
-
-const panelPosition = computed(() => {
-  const style = panelStyle.value;
-  return {
-    ...style,
-    left: `calc(${style.left} + ${dragOffset.x}px)`,
-    top: `calc(${style.top} + ${dragOffset.y}px)`,
-  };
-});
 
 function onHeaderDragStart(e: PointerEvent) {
   if ((e.target as HTMLElement).closest("button, input, textarea, select, a")) {
@@ -86,8 +74,8 @@ function onHeaderDragStart(e: PointerEvent) {
   panelDragging.value = true;
   dragStartX = e.clientX;
   dragStartY = e.clientY;
-  dragOriginX = dragOffset.x;
-  dragOriginY = dragOffset.y;
+  dragOriginX = panelBox.value.x;
+  dragOriginY = panelBox.value.y;
   try {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   } catch {
@@ -97,8 +85,10 @@ function onHeaderDragStart(e: PointerEvent) {
 
 function onHeaderDragMove(e: PointerEvent) {
   if (!panelDragging.value) return;
-  dragOffset.x = dragOriginX + e.clientX - dragStartX;
-  dragOffset.y = dragOriginY + e.clientY - dragStartY;
+  emit("move", {
+    x: dragOriginX + e.clientX - dragStartX,
+    y: dragOriginY + e.clientY - dragStartY,
+  });
 }
 
 function onHeaderDragEnd(e: PointerEvent) {
@@ -110,34 +100,6 @@ function onHeaderDragEnd(e: PointerEvent) {
     /* 指针已释放 */
   }
 }
-
-function emitRect() {
-  const el = shell.value;
-  if (!props.open || !el) return;
-  // 用布局尺寸而不是 getBoundingClientRect，避免进出场动画的 scale 让位置偏小
-  emit("rect", {
-    x: el.offsetLeft,
-    y: el.offsetTop,
-    w: el.offsetWidth,
-    h: el.offsetHeight,
-  });
-}
-
-watch(
-  () => [props.open, props.anchor.x, props.anchor.y, dragOffset.x, dragOffset.y] as const,
-  () => {
-    if (props.open) void nextTick(emitRect);
-  },
-  { immediate: true },
-);
-
-/** 窗口尺寸变化后面板位置会重算，也要同步给其他浮窗做避让 */
-watch(
-  () => [panelStyle.value.left, panelStyle.value.top, panelStyle.value.width, panelStyle.value.height] as const,
-  () => {
-    if (props.open) void nextTick(emitRect);
-  },
-);
 
 const hasPending = computed(() =>
   messages.value.some((m) => m.pendingAction?.status === "pending"),
@@ -219,7 +181,6 @@ function submit() {
 /** 拖入或粘贴进来的图片先问一句，用户点「是」才去识别 */
 const pendingImage = ref<{ file: File; url: string } | null>(null);
 const dragDepth = ref(0);
-const shell = ref<HTMLElement>();
 
 function clipboardImage(event: ClipboardEvent): File | null {
   const data = event.clipboardData;
@@ -283,12 +244,8 @@ function confirmPendingImage() {
   const current = pendingImage.value;
   if (!current) return;
   const file = current.file;
-  const box = shell.value?.getBoundingClientRect();
-  const rect = box
-    ? { x: box.x, y: box.y, w: box.width, h: box.height }
-    : null;
   clearPendingImage();
-  emit("recognizeImage", { file, rect });
+  emit("recognizeImage", { file });
 }
 
 function openMistake(card: ChatMistakeCardDto) {
@@ -471,13 +428,11 @@ watch(
     if (!open) {
       drawerOpen.value = false;
       dragDepth.value = 0;
-      dragOffset.x = 0;
-      dragOffset.y = 0;
       clearPendingImage();
       return;
     }
-    dragOffset.x = 0;
-    dragOffset.y = 0;
+    // 打开时把自然位置登记为共享位置，其他面板直接叠上来
+    emit("move", { x: panelBox.value.x, y: panelBox.value.y });
     await ensureActive();
     await nextTick();
     inputRef.value?.focus();
@@ -500,9 +455,8 @@ onBeforeUnmount(() => {
   <Transition name="panel">
     <section
       v-if="open"
-      ref="shell"
       class="chat"
-      :style="panelPosition"
+      :style="panelStyle"
       @pointerdown.stop
       @paste="onPaste"
       @dragenter.prevent="onDragEnter"

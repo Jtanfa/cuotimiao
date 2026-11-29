@@ -24,11 +24,15 @@ const props = defineProps<{
   mistakes: Mistake[];
   /** 打开页面 / 从数据分析跳转时指定的筛选条件 */
   filterRequest: PanelFilterRequest;
-  /** 聊天窗位置，打开时避开它 */
-  avoid?: { x: number; y: number; w: number; h: number } | null;
+  /** 所有浮窗共享的位置（叠加显示） */
+  dock?: { x: number; y: number } | null;
 }>();
 
-const emit = defineEmits<{ close: []; subject: [subject: SubjectId] }>();
+const emit = defineEmits<{
+  close: [];
+  subject: [subject: SubjectId];
+  move: [pos: { x: number; y: number }];
+}>();
 
 const chapterFilter = ref(0);
 const rangeStart = ref("");
@@ -185,7 +189,7 @@ watch(
   <FloatingPanel
     :open="open"
     :anchor="anchor"
-    :avoid="avoid ?? null"
+    :dock="dock ?? null"
     title="已掌握归档"
     :subtitle="subtitle"
     icon="🗂️"
@@ -194,6 +198,7 @@ watch(
     :height="640"
     :headless="!!selected"
     @close="onPanelClose"
+    @move="emit('move', $event)"
   >
     <template #actions>
       <SubjectPicker
